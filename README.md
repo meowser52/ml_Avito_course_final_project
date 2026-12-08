@@ -19,7 +19,7 @@ KNN, split, параметры и калибровка. Существующие
 | Исходные прогнозы, val AUC ≈ 0.661622 | [submission/](submission/) |
 | Что добавлено, ошибки и ограничения | [docs/CHANGES.md](docs/CHANGES.md) |
 | Что должен приложить автор | [docs/AUTHOR_HANDOFF.md](docs/AUTHOR_HANDOFF.md) |
-| Презентация, 10 слайдов | [presentation/README.md](presentation/README.md) |
+| Презентация, 10 слайдов | [Скачать PPTX](presentation/avito_project.pptx), [описание](presentation/README.md) |
 | Аудит и отрицательные результаты | [results/audit/README.md](results/audit/README.md) |
 | Текущий статус проверок | [results/delivery/status.json](results/delivery/status.json) |
 
