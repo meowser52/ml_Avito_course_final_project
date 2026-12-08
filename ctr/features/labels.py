@@ -6,6 +6,11 @@ training rows get fresh statistics and full coverage.  ``labels_day`` only sees
 completed periods (day0 -> day1 -> val -> test) and is kept for the ablation.
 In both, labels of the current session are subtracted from item and user
 statistics: val and test never have them.
+
+The top of the prior hierarchy is the click rate of the earlier labelled rows with
+Laplace's rule, (clicks + 1) / (shows + 2): no constant measured on labels enters a
+feature, and rows without earlier labels (the first train hour in ``labels``, the
+first train day in ``labels_day``) get 1/2.
 """
 
 from typing import Dict, Sequence
@@ -18,7 +23,9 @@ from ctr.features.registry import BuildContext, FeatureBlock, register_block
 
 __all__ = ["label_block", "day_label_block"]
 
-_GLOBAL_CTR = 0.095
+# Laplace's rule of succession: a uniform Beta(1, 1) prior, chosen without the data.
+_NO_INFORMATION_RATE = 0.5
+_NO_INFORMATION_STRENGTH = 2.0
 
 
 def _prepared_frame(context: BuildContext) -> pl.DataFrame:
@@ -39,7 +46,8 @@ def _label_columns(context: BuildContext, blocks: np.ndarray) -> FeatureBlock:
         return stats(keys) - stats(("session_id", *[k for k in keys if k != "everything"]))
 
     total = without_session(("everything",))
-    global_rate = smooth_rate(total, np.full(len(total), _GLOBAL_CTR), 200.0)
+    global_rate = smooth_rate(total, np.full(len(total), _NO_INFORMATION_RATE),
+                              _NO_INFORMATION_STRENGTH)
     category_rate = smooth_rate(without_session(("category",)), global_rate, 100.0)
     columns: Dict[str, np.ndarray] = {"cat_ctr": category_rate}
 

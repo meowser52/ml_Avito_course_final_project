@@ -138,12 +138,17 @@ def content_block(context: BuildContext) -> FeatureBlock:
 
 
 def _deterministic_top(scores: torch.Tensor, k: int) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Top-k with ties broken by pool position, identical on every device.
+    """Top-k of scores rounded to 1e-5, ties broken by pool position.
 
     About 3% of listings share an identical text vector, and listings without a
     photo all get the same centred image vector (hundreds of ties), so plain
     ``topk`` picks arbitrarily.  Scores are rounded to 1e-5 and ties ordered by
-    position over the whole pool.
+    position over the whole pool, so repeated runs on one machine give the same
+    neighbours.  Float32 dot products on CPU and GPU differ in the last bits, so a
+    score next to a rounding step can land on its other side, and at the k-th place
+    this changes a neighbour: on the task data the pooled neighbour statistics of
+    8 to 72 of the 400 000 val and test rows, depending on the space and k, differ
+    between features built on a GPU and on a CPU.
     """
     position = torch.arange(scores.shape[1], device=scores.device, dtype=torch.float64)
     key = torch.round(scores.double() * 1e5) * 1e7 - position
@@ -242,6 +247,11 @@ def knn_block(context: BuildContext) -> FeatureBlock:
     first = first_known_block(tables, context.blocks)
     hour_block = np.zeros(int(hours.max()) + 1, dtype=np.int64)
     hour_block[hours] = context.blocks
+    if not np.array_equal(hour_block[hours], context.blocks):
+        # The centring reference is looked up by hour: in an hour shared by two time
+        # blocks, rows of one block would be centred with the other block's reference,
+        # e.g. rows of the earlier block on listings first shown in their own block.
+        raise ValueError("knn: an hour holds rows of two time blocks")
     spaces = (("text", tables.text, (50, 200)), ("image", tables.image, (100,)))
     where = device()
     columns: Dict[str, np.ndarray] = {}

@@ -1,4 +1,4 @@
-# python -m tests.test_no_lookahead on the task data, 2026-12-08, CPU (Apple M5 Pro), 1089 s, max RSS 9.1 GB.
+# python -m tests.test_no_lookahead on the task data, 2026-12-08, code of this commit (label prior by Laplace's rule), CPU (Apple M5 Pro), 1023 s, max RSS 9.5 GB.
 # Labels of train and val rows count as known here: stricter than the submission, which labels train only.
 # Each cut removes all rows after minute T and 2/3 of minute T, rebuilds the catalogue and recomputes all 7 blocks.
 cut=581: context ok

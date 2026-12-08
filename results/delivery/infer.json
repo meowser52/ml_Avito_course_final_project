@@ -11,35 +11,35 @@
     "x_dcn_seed2"
   ],
   "platt": [
-    1.0126945723339973,
-    0.057956146458432264
+    1.0170899224896561,
+    0.06646917143851047
   ],
   "weights": {
-    "SHA256SUMS": "2008492818c44736f3ee85d44b57a39a759dbab4f56bc9e0a9766ae6e7fb510b",
+    "SHA256SUMS": "4f6781d197c72c18f6efa079063f746ac02a3a9be7b29c151cd61e3351e1cfc2",
     "files_checked": 21
   },
   "splits": {
     "val": {
       "rows": 200000,
       "csv": "val_predictions.csv",
-      "mean_probability": 0.09611355230605594,
-      "auc": 0.6616070193745122,
+      "mean_probability": 0.09611763925100586,
+      "auc": 0.6614762175791149,
       "member_auc": {
-        "x_xgb": 0.6601608237149115,
-        "x_xgb_seed1": 0.660151469119453,
-        "x_xgb_seed2": 0.6602584836834701,
-        "x_tabm": 0.6600766278966943,
-        "x_tabm_seed1": 0.6600327409575244,
-        "x_tabm_seed2": 0.6596876853534934,
-        "x_dcn": 0.6593545992416033,
-        "x_dcn_seed1": 0.6596610562433656,
-        "x_dcn_seed2": 0.6595863677803999
+        "x_xgb": 0.6600809914758659,
+        "x_xgb_seed1": 0.6603511408407291,
+        "x_xgb_seed2": 0.660156983143845,
+        "x_tabm": 0.6598428675830829,
+        "x_tabm_seed1": 0.6597905992808076,
+        "x_tabm_seed2": 0.659601507541691,
+        "x_dcn": 0.6593422241161138,
+        "x_dcn_seed1": 0.6593771356263171,
+        "x_dcn_seed2": 0.6595802963697577
       }
     },
     "test": {
       "rows": 200000,
       "csv": "sample_submission.csv",
-      "mean_probability": 0.09514201365989955
+      "mean_probability": 0.0951271428976766
     }
   },
   "device": "cpu",
@@ -54,7 +54,7 @@
     "val_predictions.csv": "a11d428ca9d3197568af01f8bd594b33a6bccd20e3f9694fc6c21107318b73ac",
     "sample_submission.csv": "bbc5c3417b1b59d82ffc38cdf2a0ee947ee36d91033e32e423ba0f150e2ea240"
   },
-  "calibration_sha256": "ceca85a160f34db7eea972c9bafb4b6965cf4de9fe5c7e4c88a059b60778a796",
+  "calibration_sha256": "f6f9a1a3ad28e4ff5fb85abb819937dd86af801931b62c058dbfadc0f501b4c0",
   "runtime": {
     "numpy": "2.4.6",
     "pandas": "3.0.2",
@@ -69,11 +69,11 @@
     "platform": "macOS-26.6.2-arm64-arm-64bit",
     "cpu_count": 15
   },
-  "seconds": 265.3,
+  "seconds": 248.2,
   "stage_seconds": {
-    "tables": 1.5,
-    "features": 174.0,
-    "models": 88.9
+    "tables": 1.6,
+    "features": 160.4,
+    "models": 85.5
   },
-  "peak_memory_bytes": 8405598208
+  "peak_memory_bytes": 10210443264
 }

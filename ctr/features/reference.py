@@ -121,7 +121,9 @@ def relative_price(items: pl.DataFrame, rows: pl.DataFrame, candidate: np.ndarra
     """
     items, rows = _with_condition(items), _with_condition(rows)
     item_value, row_value = _log_price(items), _log_price(rows)
-    inside_all = first[candidate] < blocks
+    # The scored listing is already in its group only if the group could take it: known
+    # before the row's block and with a price.
+    inside_all = (first[candidate] < blocks) & ~np.isnan(item_value[candidate])
     columns: Dict[str, np.ndarray] = {}
     for name, keys in PRICE_GROUPS.items():
         item_group, row_group = _group_ids(items, rows, keys)
@@ -129,10 +131,12 @@ def relative_price(items: pl.DataFrame, rows: pl.DataFrame, candidate: np.ndarra
         rank = np.full(rows.height, np.nan, dtype=np.float32)
         for block in np.unique(blocks):
             scored = np.flatnonzero(blocks == block)
-            known = np.flatnonzero(first < block)
+            # A listing without a price takes no place in the group, as in a null-aware median.
+            known = np.flatnonzero((first < block) & ~np.isnan(item_value))
             g, r = _position(item_group[known], item_value[known], row_group[scored],
                              row_value[scored], inside_all[scored])
             gap[scored], rank[scored] = g, r
+        rank[np.isnan(row_value)] = np.nan
         columns[f"price_gap_{name}"] = gap
         if name == "subcat":
             columns["price_rank_subcat"] = rank

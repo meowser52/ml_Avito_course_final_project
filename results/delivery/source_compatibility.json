@@ -14,7 +14,8 @@
     "ctr/explain.py",
     "submission",
     "requirements.txt",
-    "results/summary.json"
+    "results/summary.json",
+    "ctr/infer.py"
   ],
   "changed_files": [
     {
@@ -48,9 +49,14 @@
       "why": "context encoders fitted on train rows: category vocabulary and top-20 multi-hot elements"
     },
     {
+      "status": "M",
+      "path": "ctr/features/labels.py",
+      "why": "top of the label prior: Laplace's rule (clicks + 1) / (shows + 2) over labelled rows of strictly earlier hours outside the row's session, instead of the constant 0.095 taken from all train labels"
+    },
+    {
       "status": "A",
       "path": "ctr/features/reference.py",
-      "why": "catalogue reference: listings known before the row's time block (relative price, centring of embeddings)"
+      "why": "catalogue reference: listings known before the row's time block (relative price, centring of embeddings); a listing without a price takes no place in a price group"
     },
     {
       "status": "M",
@@ -65,7 +71,7 @@
     {
       "status": "M",
       "path": "ctr/features/similarity.py",
-      "why": "centring over known listings; KNN search in fixed chunks over all listings"
+      "why": "centring over known listings; KNN search in fixed chunks over all listings; an hour holding two time blocks is refused"
     },
     {
       "status": "D",
@@ -95,33 +101,33 @@
     {
       "status": "M",
       "path": "submission/mlp/sample_submission.csv",
-      "why": "test recomputed from the train-mode models; on 2026-12-08 again by ctr.infer with causal catalogue features"
+      "why": "test recomputed from the train-mode models; on 2026-12-08 again by ctr.infer with x_xgb and x_dcn retrained on causal features"
     },
     {
       "status": "M",
       "path": "submission/mlp/submission.json",
-      "why": "test mean recomputed for the train-mode models; on 2026-12-08 val_auc and both means taken from the ctr.infer run with causal catalogue features; Platt and members unchanged"
+      "why": "Platt refitted by ctr.submit for the retrained members (members unchanged); val_auc and both mean probabilities from the ctr.infer run"
     },
     {
       "status": "M",
       "path": "submission/mlp/val_predictions.csv",
-      "why": "recomputed by ctr.infer with causal catalogue features (x_xgb + x_dcn)"
+      "why": "recomputed: on 2026-12-08 again by ctr.infer with x_xgb and x_dcn retrained on causal features"
     },
     {
       "status": "M",
       "path": "submission/sample_submission.csv",
-      "why": "test recomputed from the train-mode models; on 2026-12-08 again by ctr.infer with causal catalogue features"
+      "why": "test recomputed from the train-mode models; on 2026-12-08 again by ctr.infer with the nine members retrained on causal features"
     },
     {
       "status": "M",
       "path": "submission/submission.json",
-      "why": "test mean recomputed for the train-mode models; on 2026-12-08 val_auc and both means taken from the ctr.infer run with causal catalogue features; Platt and members unchanged"
+      "why": "Platt refitted by ctr.submit for the retrained members (members unchanged); val_auc and both mean probabilities from the ctr.infer run"
     },
     {
       "status": "M",
       "path": "submission/val_predictions.csv",
-      "why": "recomputed by ctr.infer with causal catalogue features (same nine models)"
+      "why": "recomputed: on 2026-12-08 again by ctr.infer with the nine members retrained on causal features"
     }
   ],
-  "meaning": "Models and Platt are those of the base commit (nine train-mode runs, weights/). Features of val and test now follow the rule: catalogue statistics use only listings known before the row's time block, category codes come from the train vocabulary (translated to the numbering of the weights). Val AUC 0.661607 against 0.661622 with the previous features; see results/delivery/causal_features.json. The listed changes do not retrain anything."
+  "meaning": "Experiments, parameters, seeds and the blend are those of the base commit; the nine train-mode members and Platt were refitted on 2026-12-08 on features that follow the rule: catalogue statistics use only listings known before the row's time block, category codes come from the train vocabulary, the label prior follows Laplace's rule over earlier labelled rows. Val AUC 0.661476 (small ensemble 0.661076) against 0.661622 (0.661165) of the original weights on the previous features and 0.661607 (0.661141) on the causal ones; see results/delivery/retrain.json."
 }

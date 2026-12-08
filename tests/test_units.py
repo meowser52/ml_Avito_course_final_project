@@ -190,6 +190,31 @@ def test_context_encoders_use_fitted_rows_only() -> None:
     assert list(encoders.elements["materials"]) == ranked and len(counts) > 20
 
 
+def test_label_prior_comes_from_earlier_labels_only() -> None:
+    """Top of the CTR hierarchy: (clicks + 1) / (shows + 2) over labelled rows of earlier
+    hours outside the row's session, so the first hour gets 1/2, not a train statistic."""
+    from ctr.features import labels  # noqa: F401  (registers the block)
+    from ctr.features.registry import BLOCKS, BuildContext, time_blocks
+
+    tables = _synthetic_tables()
+    frame = tables.impressions
+    labelled = row_mask(frame, MODES["train"].labelled)
+    context = BuildContext(tables=tables, labelled=labelled, blocks=time_blocks(tables))
+    user_ctr = np.asarray(BLOCKS["labels"](context).columns["user_ctr"], dtype=np.float64)
+    hours = frame["ts"].to_numpy() // 60
+    clicks = frame["clicked"].fill_null(0).to_numpy().astype(np.int64)
+    sessions, users = frame["session_id"].to_numpy(), frame["user_id"].to_numpy()
+    first_hour = 0
+    for row in range(frame.height):
+        earlier = labelled & (hours < hours[row]) & (sessions != sessions[row])
+        prior = (clicks[earlier].sum() + 1) / (earlier.sum() + 2)
+        own = earlier & (users == users[row])     # user_ctr shrinks to the prior, strength 10
+        expected = (clicks[own].sum() + 10 * prior) / (own.sum() + 10)
+        assert abs(user_ctr[row] - expected) < 1e-6, (row, user_ctr[row], expected)
+        first_hour += int(not earlier.any())
+    assert first_hour > 0 and np.allclose(user_ctr[hours == hours[labelled].min()], 0.5)
+
+
 @functools.lru_cache(maxsize=1)
 def _synthetic() -> Tuple[object, tempfile.TemporaryDirectory]:
     from ctr.data.tables import load_tables
@@ -255,22 +280,45 @@ def test_val_labels_reach_no_feature() -> None:
 
 
 def test_lookahead_check_catches_catalogue_statistics() -> None:
-    """Negative control: the former relative price over all splits fails the same comparison."""
-    from ctr.data.tables import restrict_rows
+    """Negative control: relative price over the whole catalogue fails the look-ahead check."""
+    if not _HAS_TORCH:
+        raise unittest.SkipTest("needs torch")
+    from unittest import mock
 
-    def catalogue_gap(tables) -> np.ndarray:
-        items = tables.items.with_columns(pl.col("price").clip(lower_bound=0).log1p().alias("v"))
-        gap = items.select(pl.col("v") - pl.col("v").median().over("subcategory")).to_series()
-        return gap.to_numpy()[tables.row_item_index]
+    from ctr.features import context as context_block
+    from tests.test_no_lookahead import check_future_rows_are_invisible
+
+    def whole_catalogue(items, rows, candidate, blocks, first):
+        # The former statistic: every listing of the catalogue is known to every row.
+        return relative_price(items, rows, candidate, blocks, np.full_like(first, -1))
 
     tables = _synthetic_tables()
-    cut = _busiest_minutes(tables)[2]
-    stamps = tables.impressions["ts"].to_numpy()
-    keep = stamps <= cut
-    subset = restrict_rows(tables, keep)
-    scored = np.flatnonzero(stamps == cut)
-    positions = np.cumsum(keep) - 1
-    assert not np.allclose(catalogue_gap(tables)[scored], catalogue_gap(subset)[positions[scored]])
+    caught = 0
+    with mock.patch.object(context_block, "relative_price", whole_catalogue):
+        for cut in _busiest_minutes(tables):
+            try:
+                check_future_rows_are_invisible(tables, cut, ("train",), names=("context",))
+            except AssertionError:
+                caught += 1
+    assert caught > 0
+
+
+def test_original_codes_translate_the_train_vocabulary() -> None:
+    """Positions in the train vocabulary -> codes of the published models; -1/-2 stay."""
+    if not _HAS_TORCH:
+        raise unittest.SkipTest("needs torch")
+    from ctr.infer import original_codes
+
+    known = np.array([-1, 0, 2, 5])  # categories.npz: train nulls, then codes with gaps
+    codes = np.array([0, 1, 2, MISSING, UNSEEN])
+    assert original_codes(codes, known, 3).tolist() == [0, 2, 5, MISSING, UNSEEN]
+    assert original_codes(np.array([1, 0]), np.array([3, 7]), 2).tolist() == [7, 3]
+    try:
+        original_codes(codes, known, 4)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a vocabulary of another size was accepted")
 
 
 def main() -> None:

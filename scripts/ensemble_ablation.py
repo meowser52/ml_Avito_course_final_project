@@ -102,7 +102,7 @@ def main():
         'prediction_manifest': prediction_manifest(paths, 'train', VARIANTS['full_9']),
         'val_parquet_sha256': digest_file(a.data_dir / 'val.parquet'),
         'limitations': [
-            'Re-evaluation of original author predictions; no retraining and no best-subset search.',
+            'Re-evaluation of the saved val predictions of the nine train-mode runs; subsets are not retrained and no best-subset search is done.',
             'Single-seed variants use seed 42, not the best validation seed.',
             'Official val was used for early stopping and historical selection, not an untouched test.',
             'Intervals are marginal, not adjusted for multiple comparisons.',
