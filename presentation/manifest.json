@@ -8,8 +8,8 @@
   "exported_file": "avito_project.pptx",
   "exported_at": "2026-12-08",
   "source_state_version": 8,
-  "sha256": "910e9fe72d998c48354504b956a418fac737e3d2954fd353cad6271772b3c53e",
-  "byte_count": 64686,
-  "edited_after_export": "2026-12-08: slide 7 line, notes of slides 7-8, the sources label in all notes and the team placeholder wording in notes of slides 1 and 10, for the val-label fix (no train+val refit); text only; other parts byte-identical to the export; 2026-12-08, later: notes of slide 8 mention the nine models in weights/",
+  "sha256": "5dae97692f3a5f8403d05816e8114fd4a65825b48a8057329c5fda920a91b54e",
+  "byte_count": 64834,
+  "edited_after_export": "2026-12-08: slide 7 line, notes of slides 7-8, the sources label in all notes and the team placeholder wording in notes of slides 1 and 10, for the val-label fix (no train+val refit); text only; other parts byte-identical to the export; 2026-12-08, later: notes of slide 8 mention the nine models in weights/; 2026-12-08, later still: slide 4 row 'Каталог и векторы' and the notes of slides 1, 4 and 7 for catalogue statistics without later rows (val AUC 0.661607); slide 7 small-ensemble AUC 0,6611",
   "source_page_outdated": "the ChatGPT page still has the pre-fix slide 7 and notes; repeat the edits there before exporting from it again"
 }

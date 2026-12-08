@@ -1,5 +1,6 @@
 """Load the compact tables and align items, embeddings and histories by index."""
 
+import dataclasses
 import logging
 from dataclasses import dataclass
 from functools import cached_property
@@ -9,7 +10,7 @@ import polars as pl
 
 from ctr.config import PathsConfig
 
-__all__ = ["MAX_HISTORY", "Tables", "load_tables"]
+__all__ = ["MAX_HISTORY", "Tables", "load_tables", "align_items", "restrict_rows"]
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +83,7 @@ def load_tables(paths: PathsConfig) -> Tables:
 
     embeddings = pq.read_table(paths.data_dir / "item_embeddings.parquet")
     ids = pl.Series("item_id", embeddings.column("item_id").to_pylist())
-    order = pl.DataFrame(ids).with_row_index("__row")
-    items = order.join(items, on="item_id", how="left", maintain_order="left").drop("__row")
+    items = align_items(items, ids)
     if items["price"].null_count():
         raise ValueError("embedding table has items that never appear in the data")
 
@@ -93,6 +93,26 @@ def load_tables(paths: PathsConfig) -> Tables:
                 history.height)
     return Tables(impressions=impressions, items=items, history=history,
                   text=text, image=image)
+
+
+def align_items(items: pl.DataFrame, ids: pl.Series) -> pl.DataFrame:
+    """Items in the order of ``ids``; an id missing from ``items`` gets null attributes."""
+    order = pl.DataFrame(ids.alias("item_id")).with_row_index("__row")
+    return order.join(items, on="item_id", how="left", maintain_order="left").drop("__row")
+
+
+def restrict_rows(tables: Tables, keep: np.ndarray) -> Tables:
+    """The tables as if only the rows in ``keep`` existed.
+
+    The catalogue is rebuilt from the kept rows and the history, as ``ctr.data.prepare``
+    would build it; listings shown only in removed rows keep their embedding but lose
+    their attributes.  Used by the look-ahead tests.
+    """
+    from ctr.data.prepare import build_items
+
+    impressions = tables.impressions.filter(pl.Series(keep))
+    items = align_items(build_items(impressions, tables.history), tables.items["item_id"])
+    return dataclasses.replace(tables, impressions=impressions, items=items)
 
 
 def _flatten_embeddings(column, width: int) -> np.ndarray:

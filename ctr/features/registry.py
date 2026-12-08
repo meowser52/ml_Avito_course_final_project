@@ -11,6 +11,7 @@ from typing import Callable, Dict, List, Optional
 import numpy as np
 
 from ctr.data.tables import Tables
+from ctr.features.fitted import ContextEncoders
 
 __all__ = ["BuildContext", "FeatureBlock", "BLOCKS", "register_block", "time_blocks"]
 
@@ -26,14 +27,17 @@ def time_blocks(tables: Tables) -> np.ndarray:
 class BuildContext:
     """``labelled[i]`` is True when the label of row ``i`` may feed statistics.
 
-    ``focus`` may restrict expensive blocks to the hours of the given rows (used
-    by the look-ahead tests; other rows are then left as defaults).
+    ``focus`` may restrict expensive blocks to the given rows or their hours (used
+    by the look-ahead tests and the inference command; other rows are then left
+    as defaults).  ``encoders`` freezes the context encoders; by default they are
+    fitted on the labelled rows.
     """
 
     tables: Tables
     labelled: np.ndarray
     blocks: np.ndarray
     focus: Optional[np.ndarray] = None
+    encoders: Optional[ContextEncoders] = None
 
 
 @dataclass(frozen=True)

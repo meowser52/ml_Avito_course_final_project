@@ -4,11 +4,14 @@ Run: ``python -m tests.test_units`` (or pytest).  Checks that need torch are
 skipped when it is not installed.
 """
 
+import dataclasses
+import functools
 import importlib.util
 import logging
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Tuple
 
 import numpy as np
 import polars as pl
@@ -17,6 +20,8 @@ from sklearn.metrics import roc_auc_score
 from ctr.evaluation import _SortedScores
 from ctr.features.assemble import MODES, row_mask
 from ctr.features.encodings import minutes_since_previous, past_counts, past_label_stats
+from ctr.features.fitted import MISSING, UNSEEN, ContextEncoders, categorical_text
+from ctr.features.reference import NEVER, relative_price
 from ctr.models.gbdt import categorical_frame
 from ctr.submit import family_blend, write_submission
 
@@ -119,6 +124,153 @@ def test_neighbour_ties_are_ordered_by_position() -> None:
     positions, values = _deterministic_top(scores, 4)
     assert positions.tolist() == [[6, 0, 1, 2]]
     assert torch.allclose(values, torch.tensor([[0.9, 0.5, 0.5, 0.5]]))
+
+
+def test_relative_price_matches_brute_force() -> None:
+    """Median gap and rank share over listings known before the block plus the row's own."""
+    from scipy.stats import rankdata
+
+    rng = np.random.default_rng(3)
+    n_items, n_rows = 80, 300
+    items = pl.DataFrame({
+        "price": rng.integers(0, 40, n_items) * 100,
+        "subcategory": rng.choice(["a", "b", "c"], n_items),
+        "brand": [None if v < 0.2 else ("x" if v < 0.6 else "y") for v in rng.random(n_items)],
+        "condition": [None if v < 0.5 else "new" for v in rng.random(n_items)],
+        "condition_furniture": [None if v < 0.5 else "used" for v in rng.random(n_items)],
+    })
+    first = rng.choice([-1, 0, 1, 2, 3, NEVER], size=n_items).astype(np.int64)
+    candidate = rng.integers(0, n_items, n_rows)
+    candidate = candidate[first[candidate] != NEVER]
+    blocks = np.array([rng.integers(max(first[c], 0), 4) for c in candidate])
+    rows = items[candidate]
+    out = relative_price(items, rows, candidate, blocks, first)
+    log_price = np.log1p(items["price"].to_numpy().astype(np.float64))
+    keys = {"subcat": [("subcategory",)], "brand": [("subcategory",), ("brand",)],
+            "condition": [("subcategory",), ("condition", "condition_furniture")]}
+
+    def key(index: int, parts) -> tuple:
+        row = items.row(index, named=True)
+        return tuple(next((row[c] for c in names if row[c] is not None), None) for names in parts)
+
+    for name, parts in keys.items():
+        for i, (c, block) in enumerate(zip(candidate, blocks, strict=True)):
+            members = sorted(set(np.flatnonzero(first < block)) | {int(c)})
+            group = [j for j in members if key(j, parts) == key(int(c), parts)]
+            values = log_price[group]
+            assert np.isclose(out[f"price_gap_{name}"][i], log_price[c] - np.median(values),
+                              atol=1e-5), (name, i)
+            if name == "subcat":
+                rank = rankdata(values)[group.index(int(c))] / len(values)
+                assert np.isclose(out["price_rank_subcat"][i], rank, atol=1e-6), i
+
+
+def test_context_encoders_use_fitted_rows_only() -> None:
+    tables = _synthetic_tables()
+    frame = tables.impressions
+    train = (frame["split"] == "train").to_numpy()
+    encoders = ContextEncoders.fit(frame, train)
+    # Changing every val and test value leaves the fitted state unchanged.
+    scrambled = frame.with_columns(pl.when(pl.Series(train)).then(pl.col("brand"))
+                                   .otherwise(pl.lit("zzz")).alias("brand"))
+    assert ContextEncoders.fit(scrambled, train) == encoders
+    for name in ("brand", "condition_clothing", "subcategory"):
+        text = categorical_text(frame, name).to_list()
+        vocabulary = sorted({v for v, t in zip(text, train, strict=True) if t and v is not None})
+        expected = [MISSING if v is None else vocabulary.index(v) if v in vocabulary else UNSEEN
+                    for v in text]
+        assert encoders.codes(frame, name).tolist() == expected, name
+    assert encoders.codes(scrambled, "brand")[~train].tolist() == [UNSEEN] * int((~train).sum())
+    counts = {}
+    for value, fitted in zip(frame["materials"].to_list(), train, strict=True):
+        for element in (value or "").strip("[]").split(","):
+            if fitted and element:
+                counts[element] = counts.get(element, 0) + 1
+    ranked = sorted(counts, key=lambda e: (-counts[e], e))[:20]
+    assert list(encoders.elements["materials"]) == ranked and len(counts) > 20
+
+
+@functools.lru_cache(maxsize=1)
+def _synthetic() -> Tuple[object, tempfile.TemporaryDirectory]:
+    from ctr.data.tables import load_tables
+    from tests.synthetic import write_dataset
+
+    folder = tempfile.TemporaryDirectory()
+    return load_tables(write_dataset(Path(folder.name) / "raw")), folder
+
+
+def _synthetic_tables():
+    return _synthetic()[0]
+
+
+def _busiest_minutes(tables) -> list:
+    """For every time block, the minute with the most rows."""
+    frame = tables.impressions.with_columns(
+        pl.when(pl.col("split") == "train").then(pl.col("day_index"))
+        .otherwise(pl.when(pl.col("split") == "val").then(2).otherwise(3)).alias("block"))
+    counts = frame.group_by(["block", "ts"]).len().sort(["block", "len", "ts"],
+                                                         descending=[False, True, False])
+    return counts.group_by("block", maintain_order=True).first()["ts"].to_list()
+
+
+def test_final_blocks_ignore_later_rows() -> None:
+    """Every final block, on synthetic data: no later row and no later label is used."""
+    if not _HAS_TORCH:
+        raise unittest.SkipTest("needs torch")
+    from tests.test_no_lookahead import (check_future_rows_are_invisible,
+                                         check_later_labels_are_invisible)
+
+    tables = _synthetic_tables()
+    cuts = _busiest_minutes(tables)
+    assert len(cuts) == 4
+    for mode in (("train",), ("train", "val")):
+        scored = [check_future_rows_are_invisible(tables, cut, mode) for cut in cuts]
+        assert min(scored) >= 1
+        for hour in sorted({cut // 60 for cut in cuts}):
+            check_later_labels_are_invisible(tables, hour, mode)
+
+
+def test_val_labels_reach_no_feature() -> None:
+    """Blanking the val labels leaves every final feature of val and test rows bit-identical."""
+    if not _HAS_TORCH:
+        raise unittest.SkipTest("needs torch")
+    from ctr.config import TARGET
+    from ctr.experiments import FINAL_BLOCKS
+    from tests.test_no_lookahead import _build
+
+    tables = _synthetic_tables()
+    frame = tables.impressions
+    assert frame.filter(pl.col("split") == "val")[TARGET].null_count() == 0
+    train_only = pl.when(pl.col("split") == "train").then(pl.col(TARGET)).alias(TARGET)
+    blanked = dataclasses.replace(tables, impressions=frame.with_columns(train_only))
+    rows = np.flatnonzero(frame["split"].to_numpy() != "train")
+    encoders = ContextEncoders.fit(frame, row_mask(frame, MODES["train"].labelled))
+    for name in FINAL_BLOCKS:
+        seen = _build(tables, name, ("train",), rows, encoders)
+        blind = _build(blanked, name, ("train",), rows, encoders)
+        assert list(seen) == list(blind), name
+        for column, values in seen.items():
+            np.testing.assert_array_equal(np.asarray(values)[rows], np.asarray(blind[column])[rows],
+                                          err_msg=f"{name}.{column}")
+
+
+def test_lookahead_check_catches_catalogue_statistics() -> None:
+    """Negative control: the former relative price over all splits fails the same comparison."""
+    from ctr.data.tables import restrict_rows
+
+    def catalogue_gap(tables) -> np.ndarray:
+        items = tables.items.with_columns(pl.col("price").clip(lower_bound=0).log1p().alias("v"))
+        gap = items.select(pl.col("v") - pl.col("v").median().over("subcategory")).to_series()
+        return gap.to_numpy()[tables.row_item_index]
+
+    tables = _synthetic_tables()
+    cut = _busiest_minutes(tables)[2]
+    stamps = tables.impressions["ts"].to_numpy()
+    keep = stamps <= cut
+    subset = restrict_rows(tables, keep)
+    scored = np.flatnonzero(stamps == cut)
+    positions = np.cumsum(keep) - 1
+    assert not np.allclose(catalogue_gap(tables)[scored], catalogue_gap(subset)[positions[scored]])
 
 
 def main() -> None:

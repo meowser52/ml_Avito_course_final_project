@@ -10,6 +10,7 @@ import torch
 from ctr.config import TARGET
 from ctr.data.tables import Tables
 from ctr.features.context import encode_codes
+from ctr.features.reference import centred_vectors, first_known_block
 from ctr.features.registry import BuildContext, FeatureBlock, register_block
 
 __all__ = ["similarity_block", "content_block", "knn_block", "device"]
@@ -17,6 +18,8 @@ __all__ = ["similarity_block", "content_block", "knn_block", "device"]
 logger = logging.getLogger(__name__)
 
 _BATCH = 4096
+_QUERY_BATCH = 1024
+_SIMILARITY_NAMES = ("max", "mean", "last", "top3", "centroid", "cat_max", "cat_mean")
 
 
 def device(min_free_gb: float = 4.0) -> torch.device:
@@ -33,27 +36,17 @@ def _normalise(matrix: torch.Tensor) -> torch.Tensor:
     return matrix / matrix.norm(dim=-1, keepdim=True).clamp_min(1e-8)
 
 
-def _category_centred(matrix: np.ndarray, categories: np.ndarray,
-                      target: torch.device) -> torch.Tensor:
-    values = torch.from_numpy(matrix).to(target)
-    codes = torch.from_numpy(categories.astype(np.int64)).to(target)
-    for code in torch.unique(codes):
-        mask = codes == code
-        values[mask] = values[mask] - values[mask].mean(dim=0)
-    return _normalise(values)
-
-
-def _history_similarity(tables: Tables, vectors: torch.Tensor, prefix: str) -> Dict[str, np.ndarray]:
-    rows = tables.row_history_index
-    has = np.flatnonzero(rows >= 0)
+def _history_similarity(tables: Tables, vectors: torch.Tensor, prefix: str, rows: np.ndarray,
+                        out: Dict[str, np.ndarray]) -> None:
+    """Fill ``out[prefix_*]`` at ``rows`` with candidate-to-history similarity summaries."""
+    history_row = tables.row_history_index
+    has = rows[history_row[rows] >= 0]
     where = vectors.device
-    history = torch.from_numpy(tables.history_items[rows[has]]).to(where)
+    history = torch.from_numpy(tables.history_items[history_row[has]]).to(where)
     candidate = torch.from_numpy(tables.row_item_index[has]).to(where)
     category = torch.from_numpy(
         encode_codes(tables.items["category"]).astype(np.int64)).to(where)
     usable = vectors.abs().sum(dim=1) > 0
-    names = ("max", "mean", "last", "top3", "centroid", "cat_max", "cat_mean")
-    output = {name: np.full(rows.size, np.nan, dtype=np.float32) for name in names}
     for start in range(0, has.size, _BATCH):
         index = history[start:start + _BATCH]
         target = candidate[start:start + _BATCH]
@@ -82,26 +75,44 @@ def _history_similarity(tables: Tables, vectors: torch.Tensor, prefix: str) -> D
                    "last": ~mask[:, 0]}
         for name, values in batch.items():
             values = values.masked_fill(invalid.get(name, count == 0), float("nan"))
-            output[name][has[start:start + _BATCH]] = values.cpu().numpy()
-    return {f"{prefix}_{name}": values for name, values in output.items()}
+            out[f"{prefix}_{name}"][has[start:start + _BATCH]] = values.cpu().numpy()
+
+
+def _scored_rows(context: BuildContext) -> np.ndarray:
+    size = context.tables.impressions.height
+    return np.arange(size) if context.focus is None else np.unique(context.focus)
 
 
 @register_block("similarity")
 def similarity_block(context: BuildContext) -> FeatureBlock:
+    """Similarity of the candidate to the device's view history.
+
+    ``text_sim``/``image_sim`` use the raw vectors.  ``textc_sim``/``imagec_sim`` first
+    subtract the category mean of the listings known before the row's time block.
+    """
     tables = context.tables
     categories = encode_codes(tables.items["category"])
+    first = first_known_block(tables, context.blocks)
+    rows = _scored_rows(context)
     # One device for the whole block: free memory on the shared card can change between calls.
     where = device()
     text = torch.from_numpy(tables.text.copy()).to(where)
     image = torch.from_numpy(tables.image.copy()).to(where)
-    columns: Dict[str, np.ndarray] = {}
-    columns.update(_history_similarity(tables, text, "text_sim"))
-    columns.update(_history_similarity(tables, image, "image_sim"))
-    columns.update(_history_similarity(
-        tables, _category_centred(tables.text.copy(), categories, where), "textc_sim"))
-    centred = _category_centred(tables.image.copy(), categories, where)
-    centred[image.abs().sum(dim=1) == 0] = 0.0
-    columns.update(_history_similarity(tables, centred, "imagec_sim"))
+    no_image = image.abs().sum(dim=1) == 0
+    columns: Dict[str, np.ndarray] = {
+        f"{prefix}_{name}": np.full(tables.impressions.height, np.nan, dtype=np.float32)
+        for prefix in ("text_sim", "image_sim", "textc_sim", "imagec_sim")
+        for name in _SIMILARITY_NAMES}
+    _history_similarity(tables, text, "text_sim", rows, columns)
+    _history_similarity(tables, image, "image_sim", rows, columns)
+    for block in np.unique(context.blocks[rows]):
+        part = rows[context.blocks[rows] == block]
+        known = first < block
+        _history_similarity(tables, centred_vectors(tables.text, categories, known, where),
+                            "textc_sim", part, columns)
+        centred = centred_vectors(tables.image, categories, known, where)
+        centred[no_image] = 0.0
+        _history_similarity(tables, centred, "imagec_sim", part, columns)
     return FeatureBlock(columns=columns)
 
 
@@ -141,28 +152,31 @@ def _deterministic_top(scores: torch.Tensor, k: int) -> Tuple[torch.Tensor, torc
 
 
 def _neighbours(vectors: torch.Tensor, categories: np.ndarray, pool_mask: np.ndarray,
-                queries: np.ndarray, k: int) -> Tuple[torch.Tensor, np.ndarray]:
-    """For each query item the ``k`` most similar pool items of its category (not itself)."""
-    result = torch.full((queries.size, k), -1, dtype=torch.long, device=vectors.device)
-    nearest = torch.full((queries.size,), float("nan"), device=vectors.device)
-    for code in np.unique(categories[queries]):
-        positions = torch.from_numpy(np.flatnonzero(categories[queries] == code)).to(
-            vectors.device)
-        pool = torch.from_numpy(np.flatnonzero((categories == code) & pool_mask)).to(
-            vectors.device)
-        if pool.numel() == 0:
-            continue
-        keys = vectors[pool]
-        items = torch.from_numpy(queries).to(vectors.device)
-        for start in range(0, positions.numel(), _BATCH):
-            where = positions[start:start + _BATCH]
-            batch = items[where]
-            scores = vectors[batch] @ keys.T
-            scores = scores.masked_fill(batch[:, None] == pool[None, :], -2.0)
-            found, best = _deterministic_top(scores, k)
-            found = torch.where(best > -1.5, pool[found], -1)
-            result[where, :found.shape[1]] = found
-            nearest[where] = torch.where(best[:, 0] > -1.5, best[:, 0], float("nan"))
+                k: int) -> Tuple[torch.Tensor, np.ndarray]:
+    """For every listing the ``k`` most similar pool listings of its category (not itself).
+
+    Listings are queried in fixed chunks of the item order against the whole pool, and
+    other categories are masked out.  The arithmetic for a listing is then the same
+    whatever other listings exist or whatever category they have, so its neighbours
+    are too.
+    """
+    where = vectors.device
+    size = vectors.shape[0]
+    result = torch.full((size, k), -1, dtype=torch.long, device=where)
+    nearest = torch.full((size,), float("nan"), device=where)
+    pool = torch.from_numpy(np.flatnonzero(pool_mask)).to(where)
+    if pool.numel() == 0:
+        return result, nearest.cpu().numpy()
+    codes = torch.from_numpy(categories.astype(np.int64)).to(where)
+    keys, pool_codes = vectors[pool], codes[pool]
+    for start in range(0, size, _QUERY_BATCH):
+        batch = torch.arange(start, min(start + _QUERY_BATCH, size), device=where)
+        scores = vectors[batch] @ keys.T
+        excluded = (codes[batch][:, None] != pool_codes[None, :]) | (batch[:, None] == pool[None, :])
+        found, best = _deterministic_top(scores.masked_fill(excluded, -2.0), k)
+        found = torch.where(best > -1.5, pool[found], -1)
+        result[batch, :found.shape[1]] = found
+        nearest[batch] = torch.where(best[:, 0] > -1.5, best[:, 0], float("nan"))
     return result, nearest.cpu().numpy()
 
 
@@ -216,39 +230,54 @@ def knn_block(context: BuildContext) -> FeatureBlock:
     """Pooled click rate of the nearest listings over labelled rows of earlier hours.
 
     Neighbours are searched hour by hour among listings that already had labelled
-    impressions then, so the neighbour set itself never looks into the future.
+    impressions then, so the neighbour set itself never looks into the future.  The
+    vectors are centred on the category means of the listings known before the
+    hour's time block.
     """
     tables = context.tables
     categories = encode_codes(tables.items["category"])
     candidate = tables.row_item_index
     hours = tables.impressions["ts"].to_numpy().astype(np.int64) // 60
     before = _counts_before_hour(context, hours)
+    first = first_known_block(tables, context.blocks)
+    hour_block = np.zeros(int(hours.max()) + 1, dtype=np.int64)
+    hour_block[hours] = context.blocks
     spaces = (("text", tables.text, (50, 200)), ("image", tables.image, (100,)))
-    all_items = np.arange(tables.items.height)
     where = device()
-    prepared = [(prefix, _category_centred(matrix.copy(), categories, where), sizes)
-                for prefix, matrix, sizes in spaces]
     columns: Dict[str, np.ndarray] = {}
-    for prefix, _, sizes in prepared:
+    for prefix, _, sizes in spaces:
         columns[f"knn_{prefix}_top1_sim"] = np.full(candidate.size, np.nan, dtype=np.float32)
         for k in sizes:
             columns[f"knn_{prefix}{k}_ctr"] = np.full(candidate.size, np.nan, dtype=np.float32)
             columns[f"knn_{prefix}{k}_n"] = np.zeros(candidate.size, dtype=np.float32)
     own = _own_session_labels(context, hours)
     wanted = hours if context.focus is None else hours[context.focus]
+    prepared_block, prepared = None, []
+    found_before: Dict[str, Tuple[np.ndarray, torch.Tensor, np.ndarray]] = {}
     for hour in np.unique(wanted):
         counts = before[:, hour]
         total = counts.sum(axis=0)
         if total[0] == 0:
             continue
+        if hour_block[hour] != prepared_block:
+            prepared_block = hour_block[hour]
+            known = first < prepared_block
+            prepared = [(prefix, centred_vectors(matrix, categories, known, where), sizes)
+                        for prefix, matrix, sizes in spaces]
+            found_before = {}
         rows = np.flatnonzero(hours == hour)
         items = candidate[rows]
         prior = total[1] / total[0]
+        pool_mask = counts[:, 0] > 0
         for prefix, vectors, sizes in prepared:
-            # Query every item, not only those of this hour: identical batches make the
-            # tie order deterministic, whatever rows happen to be present.
-            neighbours, nearest = _neighbours(vectors, categories, counts[:, 0] > 0,
-                                              all_items, max(sizes))
+            # Every listing is queried, not only those of this hour, so the result does
+            # not depend on which rows are present.  Val and test hours share one pool.
+            cached = found_before.get(prefix)
+            if cached is not None and np.array_equal(cached[0], pool_mask):
+                neighbours, nearest = cached[1], cached[2]
+            else:
+                neighbours, nearest = _neighbours(vectors, categories, pool_mask, max(sizes))
+                found_before[prefix] = (pool_mask, neighbours, nearest)
             columns[f"knn_{prefix}_top1_sim"][rows] = nearest[items]
             counts_t = torch.from_numpy(counts).to(neighbours.device)
             gathered = counts_t[neighbours.clamp_min(0)] * (neighbours >= 0)[:, :, None]

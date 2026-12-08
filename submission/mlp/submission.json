@@ -1,5 +1,5 @@
 {
-  "val_auc": 0.6611650850057227,
+  "val_auc": 0.6611407845474675,
   "platt": [
     1.0038495569008274,
     0.043573712507216714
@@ -12,7 +12,7 @@
     "x_xgb",
     "x_dcn"
   ],
-  "val_mean_probability": 0.09614950783542772,
+  "val_mean_probability": 0.0961018120495871,
   "val_ctr": 0.096145,
-  "test_mean_probability": 0.09516588453990207
+  "test_mean_probability": 0.0951475857072028
 }

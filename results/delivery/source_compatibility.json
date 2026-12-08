@@ -19,6 +19,16 @@
   "changed_files": [
     {
       "status": "M",
+      "path": "ctr/data/prepare.py",
+      "why": "val.parquet may come without labels"
+    },
+    {
+      "status": "M",
+      "path": "ctr/data/tables.py",
+      "why": "restrict_rows for the look-ahead test; known-block helpers"
+    },
+    {
+      "status": "M",
       "path": "ctr/explain.py",
       "why": "explanations use the same unseen-category rule as XGBoostModel.predict"
     },
@@ -28,9 +38,44 @@
       "why": "mode train_val removed (val labels fed test features)"
     },
     {
+      "status": "M",
+      "path": "ctr/features/context.py",
+      "why": "relative price over known listings; codes from the train vocabulary"
+    },
+    {
+      "status": "A",
+      "path": "ctr/features/fitted.py",
+      "why": "context encoders fitted on train rows: category vocabulary and top-20 multi-hot elements"
+    },
+    {
+      "status": "A",
+      "path": "ctr/features/reference.py",
+      "why": "catalogue reference: listings known before the row's time block (relative price, centring of embeddings)"
+    },
+    {
+      "status": "M",
+      "path": "ctr/features/registry.py",
+      "why": "time blocks and fitted encoders in the build context"
+    },
+    {
+      "status": "M",
+      "path": "ctr/features/sequences.py",
+      "why": "past_sim centring over known listings"
+    },
+    {
+      "status": "M",
+      "path": "ctr/features/similarity.py",
+      "why": "centring over known listings; KNN search in fixed chunks over all listings"
+    },
+    {
       "status": "D",
       "path": "ctr/finalize.py",
       "why": "removed: refit on train+val"
+    },
+    {
+      "status": "A",
+      "path": "ctr/infer.py",
+      "why": "predictions from the task's parquet files and weights/, no training"
     },
     {
       "status": "M",
@@ -50,23 +95,33 @@
     {
       "status": "M",
       "path": "submission/mlp/sample_submission.csv",
-      "why": "test recomputed from the train-mode models"
+      "why": "test recomputed from the train-mode models; on 2026-12-08 again by ctr.infer with causal catalogue features"
     },
     {
       "status": "M",
       "path": "submission/mlp/submission.json",
-      "why": "test mean recomputed; Platt and val mean change only by float noise (<1e-15)"
+      "why": "test mean recomputed for the train-mode models; on 2026-12-08 val_auc and both means taken from the ctr.infer run with causal catalogue features; Platt and members unchanged"
+    },
+    {
+      "status": "M",
+      "path": "submission/mlp/val_predictions.csv",
+      "why": "recomputed by ctr.infer with causal catalogue features (x_xgb + x_dcn)"
     },
     {
       "status": "M",
       "path": "submission/sample_submission.csv",
-      "why": "test recomputed from the train-mode models"
+      "why": "test recomputed from the train-mode models; on 2026-12-08 again by ctr.infer with causal catalogue features"
     },
     {
       "status": "M",
       "path": "submission/submission.json",
-      "why": "test mean recomputed; Platt and val mean change only by float noise (<1e-15)"
+      "why": "test mean recomputed for the train-mode models; on 2026-12-08 val_auc and both means taken from the ctr.infer run with causal catalogue features; Platt and members unchanged"
+    },
+    {
+      "status": "M",
+      "path": "submission/val_predictions.csv",
+      "why": "recomputed by ctr.infer with causal catalogue features (same nine models)"
     }
   ],
-  "meaning": "Mode train, its features, models and val predictions are unchanged since the base commit (val CSVs are byte-identical). The listed changes remove the train+val refit and make the saved checkpoints reproduce the saved predictions; they do not retrain anything."
+  "meaning": "Models and Platt are those of the base commit (nine train-mode runs, weights/). Features of val and test now follow the rule: catalogue statistics use only listings known before the row's time block, category codes come from the train vocabulary (translated to the numbering of the weights). Val AUC 0.661607 against 0.661622 with the previous features; see results/delivery/causal_features.json. The listed changes do not retrain anything."
 }

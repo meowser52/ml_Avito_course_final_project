@@ -15,7 +15,7 @@ import polars as pl
 
 from ctr.config import ITEM_ATTRIBUTES, SPLITS, TARGET, PathsConfig
 
-__all__ = ["build_tables"]
+__all__ = ["build_tables", "build_items"]
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +28,12 @@ def _read_impressions(paths: PathsConfig) -> pl.DataFrame:
     for split in SPLITS:
         source = paths.data_dir / f"{split}.parquet"
         columns = _KEY_COLUMNS + list(ITEM_ATTRIBUTES)
-        if split != "test":
+        # Train must have labels and test never has them; val may come without them.
+        labelled = split == "train" or (split == "val" and TARGET in pl.read_parquet_schema(source))
+        if labelled:
             columns = columns + [TARGET]
         frame = pl.read_parquet(source, columns=columns)
-        if split == "test":
+        if not labelled:
             frame = frame.with_columns(pl.lit(None, dtype=pl.UInt8).alias(TARGET))
         frame = frame.with_columns(pl.lit(split).alias("split"))
         frames.append(frame.select(["split", *_KEY_COLUMNS, TARGET, *ITEM_ATTRIBUTES]))
@@ -55,7 +57,12 @@ def _read_history(paths: PathsConfig) -> pl.DataFrame:
     )
 
 
-def _build_items(impressions: pl.DataFrame, history: pl.DataFrame) -> pl.DataFrame:
+def build_items(impressions: pl.DataFrame, history: pl.DataFrame) -> pl.DataFrame:
+    """One attribute snapshot per listing (the first one).
+
+    The snapshots agree in every row and history event of this dataset (the log
+    line below reports 0 extra rows), so the choice of snapshot changes no feature.
+    """
     columns = ["item_id", *ITEM_ATTRIBUTES]
     stacked = pl.concat([impressions.select(columns), history.select(columns)])
     distinct = stacked.unique()
@@ -70,7 +77,7 @@ def build_tables(paths: PathsConfig) -> None:
     paths.cache_dir.mkdir(parents=True, exist_ok=True)
     impressions = _read_impressions(paths)
     history = _read_history(paths)
-    items = _build_items(impressions, history)
+    items = build_items(impressions, history)
     impressions.write_parquet(paths.cache_dir / "impressions.parquet")
     history.write_parquet(paths.cache_dir / "history.parquet")
     items.write_parquet(paths.cache_dir / "items.parquet")

@@ -1,6 +1,38 @@
-cut=2160: 127 rows unchanged without any later or same-minute row
-cut=3427: 90 rows unchanged without any later or same-minute row
-cut=4111: 166 rows unchanged without any later or same-minute row
+# python -m tests.test_no_lookahead on the task data, 2026-12-08, CPU (Apple M5 Pro), 1089 s, max RSS 9.1 GB.
+# Labels of train and val rows count as known here: stricter than the submission, which labels train only.
+# Each cut removes all rows after minute T and 2/3 of minute T, rebuilds the catalogue and recomputes all 7 blocks.
+cut=581: context ok
+cut=581: labels ok
+cut=581: exposure ok
+cut=581: history ok
+cut=581: similarity ok
+cut=581: knn ok
+cut=581: past_sim ok
+cut=581: 34 rows unchanged without any later row (100463 of 1472537 rows kept, catalogue rebuilt)
+cut=2160: context ok
+cut=2160: labels ok
+cut=2160: exposure ok
+cut=2160: history ok
+cut=2160: similarity ok
+cut=2160: knn ok
+cut=2160: past_sim ok
+cut=2160: 127 rows unchanged without any later row (700189 of 1472537 rows kept, catalogue rebuilt)
+cut=3427: context ok
+cut=3427: labels ok
+cut=3427: exposure ok
+cut=3427: history ok
+cut=3427: similarity ok
+cut=3427: knn ok
+cut=3427: past_sim ok
+cut=3427: 90 rows unchanged without any later row (1149952 of 1472537 rows kept, catalogue rebuilt)
+cut=4111: context ok
+cut=4111: labels ok
+cut=4111: exposure ok
+cut=4111: history ok
+cut=4111: similarity ok
+cut=4111: knn ok
+cut=4111: past_sim ok
+cut=4111: 166 rows unchanged without any later row (1381877 of 1472537 rows kept, catalogue rebuilt)
 hour=24: ['labels', 'past_sim', 'knn', 'labels_day'] unchanged after shuffling current and later labels
 hour=38: ['labels', 'past_sim', 'knn'] unchanged after shuffling current and later labels
 hour=48: ['labels', 'past_sim', 'knn', 'labels_day'] unchanged after shuffling current and later labels

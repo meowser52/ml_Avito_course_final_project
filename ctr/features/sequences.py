@@ -2,7 +2,8 @@
 
 ``shown_*`` compares with listings shown at a strictly earlier minute (no labels,
 the candidate itself excluded); ``clicked_*`` with listings clicked in earlier
-hours of *other* sessions, using only rows whose labels are visible.
+hours of *other* sessions, using only rows whose labels are visible.  Vectors are
+centred on the category means of the listings known before the row's time block.
 """
 
 from typing import Dict, Tuple
@@ -11,8 +12,8 @@ import numpy as np
 import torch
 
 from ctr.config import TARGET
-from ctr.data.tables import Tables
 from ctr.features.context import encode_codes
+from ctr.features.reference import centred_vectors, first_known_block
 from ctr.features.registry import BuildContext, FeatureBlock, register_block
 from ctr.features.similarity import device
 
@@ -63,22 +64,15 @@ def _pair_cosines(vectors: torch.Tensor, left: torch.Tensor, right: torch.Tensor
     return out
 
 
-def _normalised(tables: Tables, matrix: np.ndarray, target: torch.device) -> torch.Tensor:
-    categories = torch.from_numpy(
-        encode_codes(tables.items["category"]).astype(np.int64)).to(target)
-    values = torch.from_numpy(matrix.copy()).to(target)
-    for code in torch.unique(categories):
-        mask = categories == code
-        values[mask] = values[mask] - values[mask].mean(dim=0)
-    return values / values.norm(dim=1, keepdim=True).clamp_min(1e-8)
-
-
 @register_block("past_sim")
 def past_similarity_block(context: BuildContext) -> FeatureBlock:
     tables = context.tables
     frame = tables.impressions
     stamps = frame["ts"].to_numpy().astype(np.int64)
     row, earlier = earlier_pairs(frame["user_id"].to_numpy(), stamps)
+    if context.focus is not None:
+        scored = np.isin(row, context.focus)
+        row, earlier = row[scored], earlier[scored]
     item = tables.row_item_index
     session = frame["session_id"].rank(method="dense").to_numpy()
     clicked = np.nan_to_num(frame[TARGET].cast(float).to_numpy()) > 0.5
@@ -91,9 +85,16 @@ def past_similarity_block(context: BuildContext) -> FeatureBlock:
     row_t = torch.from_numpy(row).to(target)
     left = torch.from_numpy(item[row]).to(target)
     right = torch.from_numpy(item[earlier]).to(target)
+    categories = encode_codes(tables.items["category"])
+    first = first_known_block(tables, context.blocks)
+    row_block = context.blocks[row]
     columns: Dict[str, np.ndarray] = {}
     for prefix, matrix in (("text", tables.text), ("image", tables.image)):
-        cos = _pair_cosines(_normalised(tables, matrix, target), left, right)
+        cos = torch.empty(row.size, device=target)
+        for block in np.unique(row_block):
+            part = torch.from_numpy(np.flatnonzero(row_block == block)).to(target)
+            vectors = centred_vectors(matrix, categories, first < block, target)
+            cos[part] = _pair_cosines(vectors, left[part], right[part])
         for name, mask in (("shown", shown), ("clicked", liked)):
             keep = torch.from_numpy(mask).to(target)
             summary = _aggregate(row_t[keep], cos[keep], frame.height)

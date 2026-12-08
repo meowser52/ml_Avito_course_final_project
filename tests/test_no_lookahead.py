@@ -1,43 +1,52 @@
-"""Look-ahead checks for every feature block that depends on other rows.
+"""Look-ahead checks for every block of the final feature set.
 
-1. Delete every row at or after minute ``T`` except the rows of minute ``T``
-   being scored: their features must not change.
-2. Shuffle the labels of the current and all later time blocks: label features
-   of the current block must not change.
+1. Delete every row after minute ``T`` and two thirds of the rows of minute ``T``,
+   rebuild the catalogue of listings from what is left and the view history, and
+   recompute every block for the rows of minute ``T`` that are kept: no value may
+   change.  The context encoders are fitted once on the labelled rows and frozen,
+   as model state; everything else is recomputed from the remaining rows.
+2. Shuffle the labels of the current and all later hours: label features of the
+   current hour must not change.
 
 Run on a machine with the prepared tables: ``python -m tests.test_no_lookahead
---data-dir data --work-dir work``
+--data-dir data --work-dir work``.  ``tests/test_units.py`` runs the same checks on
+a small synthetic dataset.
 """
 
 import argparse
 import dataclasses
 import logging
 from pathlib import Path
-from typing import Sequence
+from typing import Optional, Sequence
 
 import numpy as np
 import polars as pl
 
 from ctr.config import TARGET, PathsConfig
-from ctr.data.tables import Tables, load_tables
-from ctr.features import exposure, history, labels, sequences, similarity  # noqa: F401
+from ctr.data.tables import Tables, load_tables, restrict_rows
+from ctr.experiments import FINAL_BLOCKS
+from ctr.features import (context, exposure, history, labels, sequences,  # noqa: F401
+                          similarity)
+from ctr.features.fitted import ContextEncoders
 from ctr.features.registry import BLOCKS, BuildContext, time_blocks
 
 logger = logging.getLogger(__name__)
 
-_ROW_DEPENDENT = ("exposure", "history", "labels", "labels_day", "past_sim", "knn")
+_LABEL_DEPENDENT = ("labels", "past_sim", "knn")
 
 
-def _build(tables: Tables, name: str, labelled_splits: Sequence[str],
-           focus: np.ndarray) -> dict:
+def _build(tables: Tables, name: str, labelled_splits: Sequence[str], focus: np.ndarray,
+           encoders: Optional[ContextEncoders] = None) -> dict:
     labelled = tables.impressions["split"].is_in(list(labelled_splits)).to_numpy()
-    context = BuildContext(tables=tables, labelled=labelled, blocks=time_blocks(tables),
-                           focus=focus)
-    return BLOCKS[name](context).columns
+    build_context = BuildContext(tables=tables, labelled=labelled, blocks=time_blocks(tables),
+                                 focus=focus, encoders=encoders)
+    return BLOCKS[name](build_context).columns
 
 
 def _assert_equal(full: dict, partial: dict, rows_full: np.ndarray, rows_part: np.ndarray,
                   name: str) -> None:
+    if list(full) != list(partial):
+        raise AssertionError(f"{name}: columns differ")
     for column, values in full.items():
         left = np.asarray(values)[rows_full].astype(np.float64)
         right = np.asarray(partial[column])[rows_part].astype(np.float64)
@@ -46,26 +55,32 @@ def _assert_equal(full: dict, partial: dict, rows_full: np.ndarray, rows_part: n
             raise AssertionError(f"{name}.{column}: {(~same).sum()} of {same.size} rows differ")
 
 
-def check_future_rows_are_invisible(tables: Tables, cut: int, mode: Sequence[str]) -> None:
-    impressions = tables.impressions.with_row_index("__row")
-    stamps = impressions["ts"].to_numpy()
+def check_future_rows_are_invisible(tables: Tables, cut: int, mode: Sequence[str],
+                                    names: Sequence[str] = FINAL_BLOCKS) -> int:
+    """Compare every block in ``names`` with and without the rows after minute ``cut``."""
+    stamps = tables.impressions["ts"].to_numpy()
     scored = np.flatnonzero(stamps == cut)
-    keep = (stamps < cut) | (stamps == cut)
-    # Keep only a handful of the same-minute rows, so same-minute twins disappear too.
+    if scored.size == 0:
+        raise ValueError(f"no rows at minute {cut}")
+    # Keep a third of the same-minute rows, so same-minute twins disappear too.
     same_minute = scored[::3]
-    keep[np.setdiff1d(scored, same_minute)] = False
-    subset = dataclasses.replace(tables, impressions=tables.impressions.filter(pl.Series(keep)))
+    keep = stamps < cut
+    keep[same_minute] = True
+    subset = restrict_rows(tables, keep)
     positions = np.cumsum(keep) - 1
-    for name in _ROW_DEPENDENT:
-        _assert_equal(_build(tables, name, mode, same_minute),
-                      _build(subset, name, mode, positions[same_minute]),
+    labelled = tables.impressions["split"].is_in(list(mode)).to_numpy()
+    encoders = ContextEncoders.fit(tables.impressions, labelled)
+    for name in names:
+        _assert_equal(_build(tables, name, mode, same_minute, encoders),
+                      _build(subset, name, mode, positions[same_minute], encoders),
                       same_minute, positions[same_minute], name)
         logger.info("cut=%d: %s ok", cut, name)
-    logger.info("cut=%d: %d rows unchanged without any later or same-minute row",
-                cut, same_minute.size)
+    logger.info("cut=%d: %d rows unchanged without any later row (%d of %d rows kept, "
+                "catalogue rebuilt)", cut, same_minute.size, keep.sum(), keep.size)
+    return int(same_minute.size)
 
 
-def check_later_labels_are_invisible(tables: Tables, cut_hour: int, mode: Sequence[str]) -> None:
+def check_later_labels_are_invisible(tables: Tables, cut_hour: int, mode: Sequence[str]) -> int:
     """Shuffle labels of the current and later hours: rows of that hour must not move."""
     hours = tables.impressions["ts"].to_numpy().astype(np.int64) // 60
     values = tables.impressions[TARGET].cast(pl.Float64).to_numpy().copy()
@@ -75,13 +90,14 @@ def check_later_labels_are_invisible(tables: Tables, cut_hour: int, mode: Sequen
     column = pl.Series(TARGET, shuffled).fill_nan(None).cast(pl.UInt8)
     changed = dataclasses.replace(tables, impressions=tables.impressions.with_columns(column))
     rows = np.flatnonzero(hours == cut_hour)
-    names = ["labels", "past_sim", "knn"]
+    names = list(_LABEL_DEPENDENT)
     if cut_hour % 24 == 0:
         names.append("labels_day")
     for name in names:
         _assert_equal(_build(tables, name, mode, rows), _build(changed, name, mode, rows),
                       rows, rows, name)
     logger.info("hour=%d: %s unchanged after shuffling current and later labels", cut_hour, names)
+    return int(rows.size)
 
 
 def main() -> None:
@@ -89,8 +105,9 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--work-dir", type=Path, default=Path("work"))
     parser.add_argument("--cuts", type=int, nargs="*",
-                        default=[1440 + 12 * 60, 2 * 1440 + 9 * 60 + 7, 2 * 1440 + 20 * 60 + 31],
-                        help="minutes at which all later rows are removed")
+                        default=[9 * 60 + 41, 1440 + 12 * 60, 2 * 1440 + 9 * 60 + 7,
+                                 2 * 1440 + 20 * 60 + 31],
+                        help="minutes after which all rows are removed")
     parser.add_argument("--hours", type=int, nargs="*", default=[24, 38, 48],
                         help="hours from which labels are shuffled")
     args = parser.parse_args()

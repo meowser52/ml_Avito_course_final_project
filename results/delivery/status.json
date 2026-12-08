@@ -1,7 +1,7 @@
 {
   "recipe_source_commit": "5a29cb01156035084985e066046279a17dbab8ce",
-  "training_and_feature_code": "mode train unchanged; mode train_val and ctr/finalize.py removed; XGBoostModel.predict maps categories unseen in training to the first training category, as the in-memory booster did",
-  "synthetic_tests": "8 passed in 8.80s",
+  "training_and_feature_code": "mode train; mode train_val and ctr/finalize.py removed; XGBoostModel.predict maps categories unseen in training to the first training category, as the in-memory booster did; catalogue statistics (relative price, category centring of embeddings) use only listings known before the row's time block; category vocabularies and frequent list elements are fitted on train rows",
+  "synthetic_tests": "15 passed, 1 warning in 17.04s (tests/test_units.py 12, tests/test_infer.py 2, tests/test_original_delivery.py 1)",
   "author_checkpoints_received": true,
   "full_ensemble_inference_verified": true,
   "verification": {
@@ -63,7 +63,8 @@
       "bytes": 510294970,
       "sha256": "8ba0e0cee597106af97c346a906dd32ee2539de5462985af188e2ab0b8349dc1"
     },
-    "location": "not in Git; to be shared through storage allowed by the course; links go to docs/AUTHOR_HANDOFF.md after upload"
+    "location": "not in Git and not shared",
+    "status": "superseded on 2026-12-08: frozen features of the previous computation, reproduce the previous CSVs (commit 1a72f09); not uploaded and not needed"
   },
   "weights": {
     "location": "weights/",
@@ -84,15 +85,75 @@
     "source": "model.xgb.json, categories.npz, model.pt and result.json from models/<run>/ of the final-val and final-test bundles: byte-identical in both, SHA256 equal to both manifests; batch.npz and original_result.json not copied",
     "result_json": "results/runs/train/<run>/result.json plus two keys added by ctr.package_original: model_config (read by ctr.models.loading.load_model; for XGBoost it records the default num_rounds 3000, training used 6000 and stopped earlier) and drop (feature-exclusion list, empty for all nine runs, not read by load_model)",
     "load_model_from_weights_dir": "all nine runs load on CPU; on all rows of both bundles their predictions equal those of the bundle copies exactly (audit 2026-12-08)",
-    "content": "XGBoost: trees and the category codes seen in train (categories.npz). TabM/DCN: network parameters and preprocessing state fitted on train rows: category codes seen at least 10 (TabM) or 20 (DCN) times, quantile bin edges, positions in item_embeddings.parquet of 28934 items seen at least 5 times in train (unused with use_id false). The codes are the label-free numbering of the context block over rows of all splits. Val labels enter only through early stopping: model.pt keeps the val AUC history, result.json the val AUC. No dataset rows, labels or item embeddings"
+    "content": "XGBoost: trees and the category codes seen in train (categories.npz). TabM/DCN: network parameters and preprocessing state fitted on train rows: category codes seen at least 10 (TabM) or 20 (DCN) times, quantile bin edges, positions in item_embeddings.parquet of 28934 items seen at least 5 times in train (unused with use_id false). The codes are the label-free numbering of the previous context block over rows of all splits; ctr.infer translates the train-vocabulary codes into it through categories.npz. Val labels enter only through early stopping: model.pt keeps the val AUC history, result.json the val AUC. No dataset rows, labels or item embeddings"
   },
   "repeat_model_ablations": "results/delivery/model_ablations.json",
-  "corrected_retraining": "cancelled; partial runs excluded from this delivery",
+  "corrected_retraining": "audit-branch retraining: cancelled; its partial runs are excluded from this delivery",
   "rule_compliance": {
     "val_test_labels_in_features_allowed": false,
     "original_train_val_uses_val_labels": true,
     "resolved": true,
-    "resolution": "train_val refit removed; val and test are scored by the same nine train-fitted models, label statistics in their features use train labels only",
-    "assumption_to_confirm": "exposure, past-similarity and history item_history_share features use earlier val/test rows, not their labels; context codes, frequent list elements and relative price use rows and the catalogue of all splits"
+    "resolution": "train_val refit removed; val and test are scored by the same nine train-fitted models, label statistics use train labels only; catalogue statistics use listings known before the row's time block",
+    "rows_of_val_test_without_labels": "used only as strictly earlier rows (exposure, past_sim, item_history_share), which the rule allows"
+  },
+  "causal_features": {
+    "date": "2026-12-08",
+    "rule": "a row's features use only the row, the view history, the item embeddings and strictly earlier rows",
+    "time_blocks": "train day 0, train day 1, val, test; listings of the view history are known to every block",
+    "fixed": [
+      "relative price (4 columns): median and rank over listings known before the row's block plus the listing itself",
+      "category centring of embeddings (similarity textc/imagec, knn, past_sim): mean over the same listings",
+      "codes of 23 categorical attributes: train vocabulary, separate code for values unseen in train; translated to the numbering of the published weights through weights/x_xgb/categories.npz",
+      "top-20 multi-hot elements of materials and season: counts over train rows (same set on this data)"
+    ],
+    "kept_with_note": [
+      "first attribute snapshot per listing (0 disagreements between rows and history)",
+      "equality-only codes over all rows (history matches, knn categories): the number never enters a value",
+      "label prior 0.095 = train CTR: allowed for val/test; for train rows of the first hours it is a constant derived from all train labels; changing it requires retraining"
+    ],
+    "lookahead_test_real_data": "results/lookahead_test.txt",
+    "val_auc": {
+      "previous_features": 0.6616221907809581,
+      "causal_features": 0.6616070193745122
+    },
+    "comparison": "results/delivery/causal_features.json",
+    "retraining": "in progress on 2026-12-08: the nine members are retrained on the GPU server with the current code in a new work dir, together with Laplace's rule for the label prior; the weights in this commit are still the original ones, fitted on train features of the previous computation; retrained weights and metrics follow in a separate commit",
+    "val_labels_in_ctr_infer": "blanked before features; the CSVs with and without blanking are byte-identical on the task data; a unit test blanks val labels and checks every final feature of val and test rows bit for bit"
+  },
+  "infer": {
+    "date": "2026-12-08",
+    "command": "python -m ctr.infer --data-dir <task data> --out <folder>",
+    "machine": "Apple M5 Pro, 15 CPU cores, 24 GB; CPU only",
+    "cwd": "empty folder, PYTHONPATH pointing at the clone, no --work-dir: tables and features in a temporary folder removed at the end",
+    "cwd_empty_after_both_runs": true,
+    "out_files": [
+      "infer.json",
+      "sample_submission.csv",
+      "val_predictions.csv"
+    ],
+    "main": {
+      "val_auc": 0.6616070193745122,
+      "seconds_in_run": 265.3,
+      "stage_seconds": {
+        "tables": 1.5,
+        "features": 174.0,
+        "models": 88.9
+      },
+      "wall_seconds": 267.18,
+      "max_rss_bytes": 8405598208,
+      "peak_footprint_bytes": 10186042120,
+      "exit": 0
+    },
+    "small_ensemble": {
+      "calibration": "submission/mlp/submission.json",
+      "val_auc": 0.6611407845474675,
+      "seconds_in_run": 177.5,
+      "wall_seconds": 179.57,
+      "max_rss_bytes": 9975644160,
+      "peak_footprint_bytes": 9960942368,
+      "exit": 0
+    },
+    "weights_checked": 21,
+    "report": "results/delivery/infer.json"
   }
 }
