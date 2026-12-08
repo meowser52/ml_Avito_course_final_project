@@ -1,11 +1,14 @@
 """Export ORIGINAL author checkpoints and frozen inputs without retraining.
 
+Both bundles use the train-mode runs: models fitted on train, and features whose
+label statistics only use train labels.  Labels of val and test never feed
+features; the split only chooses which rows are scored.
+
 This is an offline competition bundle, not a feature service for new events.
 Derived input features are private dataset material: do not upload them to Git.
 """
 import argparse
 import dataclasses
-import json
 import shutil
 import sys
 import tempfile
@@ -18,7 +21,7 @@ import polars as pl
 from ctr.config import PathsConfig, ModelConfig
 from ctr.experiments import EXPERIMENTS
 from ctr.data.tables import load_tables
-from ctr.features.assemble import load_matrix
+from ctr.features.assemble import MODES, load_matrix, row_mask
 from ctr.models.base import ModelData
 from ctr.submit import family_blend, _logit, _calibrate
 from ctr.models.loading import load_model
@@ -30,18 +33,23 @@ MODEL_FILES = {'xgboost': ('model.xgb.json', 'categories.npz'),
                'catboost': ('model.cbm',)}
 
 
-def export_bundle(paths, runs, mode, calibration, out):
-    if mode not in ('train', 'train_val'):
-        raise ValueError('Bundle supports train→val or train_val→test')
+MODE = 'train'
+REFERENCES = {'val': 'val_predictions.csv', 'test': 'sample_submission.csv'}
+
+
+def export_bundle(paths, runs, split, calibration, out, device='cpu'):
+    if split not in REFERENCES:
+        raise ValueError('Bundle split must be val or test')
+    mode = MODE
     if not runs or len(set(runs)) != len(runs):
         raise ValueError('Runs must be nonempty and unique')
     if out.exists():
         raise FileExistsError(f'{out} already exists; choose a new bundle directory')
     report = read_json(calibration)
-    key = 'val_runs' if mode == 'train' else 'test_runs'
-    if not report or set(report.get(key, [])) != set(runs):
+    # Platt is fitted on the val blend and applied to the test blend of the same members.
+    if not report or not set(report.get('val_runs', [])) == set(report.get(f'{split}_runs', [])) == set(runs):
         raise ValueError('Calibration must come from the same ensemble members')
-    split, pred_name = ('val', 'val_pred.npy') if mode == 'train' else ('test', 'test_pred.npy')
+    pred_name = f'{split}_pred.npy'
     out.parent.mkdir(parents=True, exist_ok=True)
     raw_ids = pl.concat([pl.read_parquet(paths.data_dir / (x + '.parquet'), columns=['row_id']) for x in ('train', 'val', 'test')])['row_id']
     cached_ids = pl.read_parquet(paths.cache_dir / 'impressions.parquet', columns=['row_id'])['row_id']
@@ -61,6 +69,8 @@ def export_bundle(paths, runs, mode, calibration, out):
             result = read_json(source / 'result.json')
             if not result or result.get('feature_signature'):
                 raise ValueError(f'{run}: provide original runs, not corrected retraining runs')
+            if result.get('mode') != mode:
+                raise ValueError(f'{run}: expected a {mode}-mode run, got {result.get("mode")!r}')
             if result['model'] not in ('xgboost', 'neural'):
                 raise ValueError('This delivery supports the original XGBoost/TabM/DCN ensemble')
             cfg = EXPERIMENTS.get(result['experiment'])
@@ -75,6 +85,10 @@ def export_bundle(paths, runs, mode, calibration, out):
             if matrix_key not in matrices:
                 matrices[matrix_key] = load_matrix(paths, mode, result['blocks'], tuple(result.get('drop', [])))
             matrix = matrices[matrix_key]
+            # The manifest states that feature labels come from train rows only.
+            labelled = matrix.meta.filter(pl.Series(row_mask(matrix.meta, MODES[mode].labelled)))
+            if labelled['split'].unique().to_list() != ['train']:
+                raise ValueError(f'Mode {mode} must take label statistics from train rows only')
             mask = (matrix.meta['split'] == split).to_numpy()
             ids = matrix.meta.filter(pl.Series(mask))['row_id']
             if expected_ids is not None and not ids.equals(expected_ids):
@@ -87,11 +101,11 @@ def export_bundle(paths, runs, mode, calibration, out):
             shutil.copy2(source / 'result.json', member_dir / 'original_result.json')
             write_json(member_dir / 'result.json', result)
             X = matrix.X.loc[mask].reset_index(drop=True)
-            model = load_model(member_dir, result)
+            # Restore on the device type that produced the saved predictions.
+            model = load_model(member_dir, result, device)
             entry = {'run': run, 'model': result['model'], 'categorical': matrix.categorical,
                      'columns': list(X.columns)}
             if result['model'] == 'neural':
-                import torch
                 from ctr.models.neural.data import ItemStore
                 tables = tables or load_tables(paths)
                 data = ModelData(X, None, matrix.categorical, np.flatnonzero(mask), tables)
@@ -123,10 +137,11 @@ def export_bundle(paths, runs, mode, calibration, out):
             restored[run] = _logit(values)
             entry['restore_max_abs_error'] = error
             members.append(entry)
-        verification = check_reference(expected_ids, _calibrate(family_blend(restored), *report['platt']), calibration.parent / ('val_predictions.csv' if mode == 'train' else 'sample_submission.csv'))
+        verification = check_reference(expected_ids, _calibrate(family_blend(restored), *report['platt']), calibration.parent / REFERENCES[split])
         pl.DataFrame({'row_id': expected_ids}).write_parquet(dest / 'rows.parquet')
         manifest = {'format_version': 1, 'source_commit': '5a29cb01156035084985e066046279a17dbab8ce',
                     'scope': 'frozen_official_dataset_scoring_inputs', 'split': split,
+                    'models_fitted_on': 'train', 'feature_labels_from': 'train',
                     'rows': len(expected_ids), 'verification': verification, 'members': members, 'platt': report['platt'],
                     'source_raw_sha256': {n: digest_file(paths.data_dir / n) for n in ('train.parquet', 'val.parquet', 'test.parquet', 'item_embeddings.parquet')},
                     'source_cache_sha256': {str(p.relative_to(paths.work_dir)): digest_file(p) for p in paths.cache_dir.glob('*.parquet')},
@@ -143,11 +158,14 @@ def main():
     p.add_argument('--data-dir', type=Path, required=True)
     p.add_argument('--work-dir', type=Path, default=Path('work'))
     p.add_argument('--runs', nargs='+', required=True)
-    p.add_argument('--mode', choices=['train', 'train_val'], default='train_val')
+    p.add_argument('--split', choices=sorted(REFERENCES), required=True)
+    p.add_argument('--device', choices=['cpu', 'cuda'], required=True,
+                   help='cuda for the GPU-trained XGBoost members: only there they match their saved predictions within 1e-7')
     p.add_argument('--calibration', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
-    export_bundle(PathsConfig(a.data_dir, a.work_dir), a.runs, a.mode, a.calibration, a.out)
+    export_bundle(PathsConfig(a.data_dir, a.work_dir), a.runs, a.split, a.calibration, a.out,
+                  a.device)
 
 
 if __name__ == '__main__':

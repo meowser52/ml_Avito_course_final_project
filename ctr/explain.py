@@ -20,6 +20,7 @@ import xgboost as xgb
 from ctr.config import PathsConfig
 from ctr.experiments import EXPERIMENTS
 from ctr.features.assemble import load_matrix, row_mask, MODES
+from ctr.models.gbdt import categorical_frame
 
 __all__ = ["load_booster", "explain_run"]
 
@@ -33,13 +34,6 @@ def load_booster(directory: Path) -> xgb.Booster:
     booster = xgb.Booster()
     booster.load_model(str(directory / "model.xgb.json"))
     return booster
-
-
-def _frame(frame: pd.DataFrame, categories: Dict[str, np.ndarray]) -> pd.DataFrame:
-    frame = frame.copy()
-    for column, levels in categories.items():
-        frame[column] = pd.Categorical(frame[column], categories=levels)
-    return frame
 
 
 def _codes(frame: pd.DataFrame) -> np.ndarray:
@@ -89,7 +83,8 @@ def explain_run(paths: PathsConfig, run: str, out: Path, examples: int = 3) -> N
     stored = np.load(directory / "categories.npz")
     categories = {name: stored[name] for name in stored.files}
     booster = load_booster(directory)
-    frame = _frame(matrix.X.iloc[sample].reset_index(drop=True), categories)
+    frame = categorical_frame(matrix.X.iloc[sample].reset_index(drop=True), list(categories),
+                              categories)
     matrix_frame = xgb.DMatrix(frame, enable_categorical=True)
     try:
         booster.set_param({"device": "cuda"})

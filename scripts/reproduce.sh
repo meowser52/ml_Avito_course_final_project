@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end reproduction on a GPU machine: tables -> features -> experiments ->
-# final refit -> submission files -> diagnostics -> results/.
+# submission files -> diagnostics -> results/.
 # Usage: bash scripts/reproduce.sh <raw-data-dir> [python]
 set -euo pipefail
 USAGE="usage: bash scripts/reproduce.sh <raw-data-dir> [python]"
@@ -20,7 +20,8 @@ source scripts/final_members.sh
 "$PY" -m tests.test_no_lookahead "${ARGS[@]}"
 "$PY" -m ctr.train "${ARGS[@]}" --exp $PRE_MVP $ABLATIONS $RND_FEATURES $RND_NEURAL
 
-# Stage 7: blend members and their seeds on val, then refit on train+val.
+# Stage 7: blend members and their seeds. Test is scored by the same train-fitted
+# models; their label features use train labels only.
 for run in $MEMBERS; do
   if [[ "$run" == *_seed* ]]; then
     "$PY" -m ctr.train "${ARGS[@]}" --exp "${run%_seed*}" --seed "${run##*_seed}"
@@ -29,7 +30,6 @@ for run in $MEMBERS; do
   fi
 done
 "$PY" -m ctr.train "${ARGS[@]}" --exp $EXTRA_FINAL
-"$PY" -m ctr.finalize "${ARGS[@]}" --runs $MEMBERS
 "$PY" -m ctr.submit "${ARGS[@]}" --val-runs $MEMBERS --test-runs $MEMBERS --out submission
 "$PY" -m ctr.submit "${ARGS[@]}" --val-runs x_xgb x_dcn --test-runs x_xgb x_dcn --out submission/mlp
 
@@ -44,7 +44,7 @@ PY="$PY" bash scripts/summarise.sh results/summary.json
 "$PY" -m ctr.tune "${ARGS[@]}" --exp r_pastsim_xgb --trials 40
 
 mkdir -p results/runs
-(cd work/runs && find train train_val day0 -name result.json) | while read -r file; do
+(cd work/runs && find train day0 -name result.json) | while read -r file; do
   mkdir -p "results/runs/$(dirname "$file")" && cp "work/runs/$file" "results/runs/$file"
 done
 cp work/runs/leak_upper_bound.json results/leak_upper_bound.json

@@ -3,8 +3,9 @@
 Predictions are averaged in logit space: seeds within a model first, then the
 models with equal weights (nothing is tuned on val).  The blend is mapped to
 probabilities with Platt scaling fitted on val.
-Val scores come from models fitted on train, test scores from the same models
-refitted on train+val.
+Val and test scores come from the same models fitted on train, and the label
+statistics in their features only use train labels: labels of val and test never
+feed features, val labels only select models and fit the calibration.
 
 Run: ``python -m ctr.submit --data-dir <raw> --val-runs a b --test-runs a b --out out``
 """
@@ -42,10 +43,9 @@ def family_blend(logits: Mapping[str, np.ndarray]) -> np.ndarray:
 
 
 def blend_logits(paths: PathsConfig, mode: str, runs: Sequence[str]) -> np.ndarray:
-    """Blended logit of the runs (``val_pred`` for train, else ``test_pred``)."""
-    name = "val_pred.npy" if mode == "val" else "test_pred.npy"
-    folder = "train" if mode == "val" else "train_val"
-    return family_blend({run: _logit(np.load(paths.run_dir / folder / run / name))
+    """Blended logit of the runs on ``val`` or ``test``, from the train-mode runs."""
+    name = {"val": "val_pred.npy", "test": "test_pred.npy"}[mode]
+    return family_blend({run: _logit(np.load(paths.run_dir / "train" / run / name))
                          for run in runs})
 
 

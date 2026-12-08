@@ -1,8 +1,8 @@
 """Run one registered experiment and store predictions and metrics.
 
 ``--mode train`` fits on train and early-stops on val; ``--mode tune`` does the
-same on the last hours of train; ``--mode train_val`` refits on train+val with a
-fixed number of rounds (``--rounds``) and only produces test predictions.
+same on the last hours of train; ``--mode day0`` fits on day 0 only.  Every mode
+also scores test with the same model, so the submission needs no refit.
 
 Run: ``python -m ctr.train --data-dir <raw> --exp g6_knn``
 """
@@ -70,7 +70,7 @@ def run_experiment(paths: PathsConfig, config: ExperimentConfig, mode: str,
                    rounds: Optional[int] = None, seed: Optional[int] = None) -> Dict[str, object]:
     started = time.time()
     if MODES[mode].valid is None and rounds is None:
-        raise ValueError(f"mode {mode!r} has no validation set: pass --rounds or use ctr.finalize")
+        raise ValueError(f"mode {mode!r} has no validation set: pass --rounds")
     changes = {}
     if rounds is not None:
         changes["num_rounds"] = rounds

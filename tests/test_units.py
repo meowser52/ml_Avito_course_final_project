@@ -5,7 +5,6 @@ skipped when it is not installed.
 """
 
 import importlib.util
-import json
 import logging
 import tempfile
 import unittest
@@ -15,9 +14,10 @@ import numpy as np
 import polars as pl
 from sklearn.metrics import roc_auc_score
 
-from ctr.config import PathsConfig
 from ctr.evaluation import _SortedScores
+from ctr.features.assemble import MODES, row_mask
 from ctr.features.encodings import minutes_since_previous, past_counts, past_label_stats
+from ctr.models.gbdt import categorical_frame
 from ctr.submit import family_blend, write_submission
 
 logger = logging.getLogger(__name__)
@@ -83,23 +83,29 @@ def test_submission_keeps_template_order_and_rejects_gaps() -> None:
         raise AssertionError("a missing row_id must be rejected")
 
 
-def test_final_rounds_scales_boosting_and_neural_runs() -> None:
-    if not _HAS_TORCH:
-        raise unittest.SkipTest("needs torch")
-    from ctr.finalize import final_rounds, parse_run
+def test_no_mode_takes_labels_from_val_or_test() -> None:
+    """The teachers' rule: ``clicked`` of val and test never feeds features."""
+    meta = pl.DataFrame({"split": ["train"] * 4 + ["val"] * 2 + ["test"] * 2,
+                         "ts": [10, 1500, 2300, 2870, 2900, 3700, 3900, 4300]})
+    for name, mode in MODES.items():
+        labelled = meta.filter(pl.Series(row_mask(meta, mode.labelled)))
+        assert labelled.height and set(labelled["split"]) == {"train"}, name
 
-    assert parse_run("x_xgb_seed2") == ("x_xgb", 2) and parse_run("x_xgb") == ("x_xgb", None)
-    with tempfile.TemporaryDirectory() as folder:
-        paths = PathsConfig(data_dir=Path(folder), work_dir=Path(folder))
-        paths.cache_dir.mkdir(parents=True)
-        pl.DataFrame({"split": ["train"] * 10 + ["val"] * 2}).write_parquet(
-            paths.cache_dir / "impressions.parquet")
-        for run, model in (("g", "xgboost"), ("n", "neural")):
-            out = paths.run_dir / "train" / run
-            out.mkdir(parents=True)
-            (out / "result.json").write_text(json.dumps({"model": model, "best_iteration": 100}))
-        assert final_rounds(paths, "g", 1.15) == 115
-        assert final_rounds(paths, "n", 1.15) == 120
+
+def test_unseen_categories_become_the_first_training_category() -> None:
+    import pandas as pd
+
+    X = pd.DataFrame({"brand": np.array([-1, 3, 7, 3], dtype=np.int32),
+                      "category": np.array([0, 2, 5, 1], dtype=np.int32),
+                      "price": [1.0, 2.0, 3.0, 4.0]})
+    known = {"brand": np.array([-1, 3], dtype=np.int32),
+             "category": np.array([0, 1, 2], dtype=np.int32)}
+    frame = categorical_frame(X, ["brand", "category"], known)
+    assert frame["brand"].tolist() == [-1, 3, -1, 3]
+    assert frame["category"].tolist() == [0, 2, 0, 1]
+    # No missing codes: a booster loaded from file would send those down the missing branch.
+    assert all((frame[c].cat.codes >= 0).all() for c in ["brand", "category"])
+    assert X["brand"].tolist() == [-1, 3, 7, 3] and frame["price"].tolist() == X["price"].tolist()
 
 
 def test_neighbour_ties_are_ordered_by_position() -> None:

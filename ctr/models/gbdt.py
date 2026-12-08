@@ -2,16 +2,36 @@
 
 import logging
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Mapping, Optional, Sequence
 
 import numpy as np
+import pandas as pd
 
 from ctr.config import ModelConfig
 from ctr.models.base import BaseModel, ModelData, register_model
 
-__all__ = ["LightGBMModel", "CatBoostModel"]
+__all__ = ["LightGBMModel", "XGBoostModel", "CatBoostModel", "categorical_frame"]
 
 logger = logging.getLogger(__name__)
+
+
+def categorical_frame(X: pd.DataFrame, categorical: Sequence[str],
+                      categories: Mapping[str, np.ndarray]) -> pd.DataFrame:
+    """Categorical columns as pandas categoricals over the training categories.
+
+    A value never seen in training becomes the first training category, as in the
+    in-memory XGBoost 3.2 booster that produced the saved predictions: it re-codes
+    such values to category 0, which is -1 ("no value") in columns with nulls.  A
+    booster loaded from file has no category container and would send them down
+    the missing branch instead: 134 val and 188 test rows (0.07% and 0.09%).
+    """
+    frame = X.copy()
+    for column in categorical:
+        known = categories[column]
+        values = frame[column].to_numpy()
+        values = np.where(np.isin(values, known), values, known[0])
+        frame[column] = pd.Categorical(values, categories=known)
+    return frame
 
 
 @register_model("lightgbm")
@@ -98,12 +118,10 @@ class XGBoostModel(BaseModel):
         logger.info("xgboost best_iteration=%d", self.best_iteration)
 
     def predict(self, data: ModelData) -> np.ndarray:
-        import pandas as pd
+        """Scores in memory and after loading from file agree, see ``categorical_frame``."""
         import xgboost as xgb
 
-        frame = data.X.copy()
-        for column in data.categorical:
-            frame[column] = pd.Categorical(frame[column], categories=self.categories[column])
+        frame = categorical_frame(data.X, data.categorical, self.categories)
         matrix = xgb.DMatrix(frame, enable_categorical=True)
         return self.booster.predict(matrix, iteration_range=(0, self.best_iteration))
 

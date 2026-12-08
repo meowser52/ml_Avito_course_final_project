@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "$#" -ne 3 ]; then
-  echo 'Usage: bash scripts/package_author.sh DATA_DIR ORIGINAL_WORK_DIR OUTPUT_DIR' >&2
+  echo 'Usage: DEVICE=cuda bash scripts/package_author.sh DATA_DIR ORIGINAL_WORK_DIR OUTPUT_DIR' >&2
   exit 2
 fi
+# The XGBoost members were trained on GPU and match their saved predictions within
+# 1e-7 only when restored there; DEVICE=cpu is for checkpoints trained on CPU.
+DEVICE="${DEVICE:?set DEVICE=cuda (or cpu for CPU-trained checkpoints)}"
 DATA="$1"
 AUTHOR_WORK="$2"
 OUTPUT="$3"
@@ -14,10 +17,12 @@ if [ -e "$OUTPUT" ]; then
 fi
 mkdir -p "$OUTPUT"
 source scripts/final_members.sh
+# Both splits use the train-mode runs: labels of val and test never feed features.
 for SPLIT in val test; do
-  if [ "$SPLIT" = val ]; then MODE=train; CSV=val_predictions.csv; else MODE=train_val; CSV=sample_submission.csv; fi
+  if [ "$SPLIT" = val ]; then CSV=val_predictions.csv; else CSV=sample_submission.csv; fi
   "$PYTHON_BIN" -m ctr.package_original --data-dir "$DATA" --work-dir "$AUTHOR_WORK" \
-    --runs $MEMBERS --mode "$MODE" --calibration submission/submission.json --out "$OUTPUT/final-$SPLIT"
+    --runs $MEMBERS --split "$SPLIT" --device "$DEVICE" \
+    --calibration submission/submission.json --out "$OUTPUT/final-$SPLIT"
   "$PYTHON_BIN" -m ctr.predict --bundle "$OUTPUT/final-$SPLIT" --out "$OUTPUT/$CSV" --reference "submission/$CSV"
   tar -czf "$OUTPUT/final-$SPLIT.tar.gz" -C "$OUTPUT" "final-$SPLIT"
 done

@@ -1,9 +1,10 @@
 """Build feature blocks once, cache them, and assemble experiment matrices.
 
 A mode fixes which labels statistics may use and which rows are fitted and
-validated: ``train`` for model selection on val, ``tune`` for hyper-parameter
-search on the last hours of train (so val is not tuned against), ``train_val``
-for the final test predictions.
+validated: ``train`` for model selection on val and for the final test
+predictions, ``tune`` for hyper-parameter search on the last hours of train (so
+val is not tuned against), ``day0`` for the data-volume rehearsal.  Labels of val
+and test never feed features: no mode marks them as labelled.
 
 Run: ``python -m ctr.features.assemble --data-dir <raw> --blocks context labels``
 """
@@ -32,7 +33,6 @@ logger = logging.getLogger(__name__)
 
 _TUNE_CUT = 1440 + 16 * 60
 _IS_TRAIN = pl.col("split") == "train"
-_IS_TRAIN_VAL = pl.col("split").is_in(["train", "val"])
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,6 @@ class Mode:
 
 MODES: Dict[str, Mode] = {
     "train": Mode(_IS_TRAIN, _IS_TRAIN, pl.col("split") == "val"),
-    "train_val": Mode(_IS_TRAIN_VAL, _IS_TRAIN_VAL, None),
     "day0": Mode(_IS_TRAIN & (pl.col("ts") < 1440), _IS_TRAIN & (pl.col("ts") < 1440),
                  pl.col("split") == "val"),
     "tune": Mode(_IS_TRAIN & (pl.col("ts") < _TUNE_CUT), _IS_TRAIN & (pl.col("ts") < _TUNE_CUT),

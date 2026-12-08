@@ -1,8 +1,6 @@
 import json
 import subprocess
 import sys
-import dataclasses
-from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
@@ -65,17 +63,18 @@ def test_original_three_architectures_roundtrip(dataset, tmp_path):
              'id_min_count': 1, 'hidden': [16, 8], 'members': 2, 'emb_dim': 2, 'ple_width': 2,
              'content_dim': 4, 'cross_layers': 1, 'cross_rank': 4, 'evals_per_epoch': 1,
              'use_history': True}, num_rounds=4), ('context',)))
-    for mode in ['train', 'train_val']:
-        for cfg in configs:
-            run_experiment(dataset, cfg, mode, rounds=4)
+    for cfg in configs:
+        run_experiment(dataset, cfg, 'train', rounds=4)
     names = [c.name for c in configs]
     submission = tmp_path / 'submission'
     subprocess.run([sys.executable, '-m', 'ctr.submit', '--data-dir', str(dataset.data_dir),
                     '--work-dir', str(dataset.work_dir), '--val-runs', *names, '--test-runs', *names,
                     '--out', str(submission)], check=True, capture_output=True, text=True)
-    for mode, split, filename in [('train','val','val_predictions.csv'),('train_val','test','sample_submission.csv')]:
+    for split, filename in [('val','val_predictions.csv'),('test','sample_submission.csv')]:
         bundle=tmp_path/('bundle-'+split)
-        export_bundle(dataset, names, mode, submission/'submission.json', bundle)
+        export_bundle(dataset, names, split, submission/'submission.json', bundle)
+        manifest=json.loads((bundle/'manifest.json').read_text())
+        assert manifest['feature_labels_from']=='train' and manifest['models_fitted_on']=='train'
         output=tmp_path/(split+'.csv')
         subprocess.run([sys.executable,'-m','ctr.predict','--bundle',str(bundle),'--out',str(output),
                         '--reference',str(submission/filename)],check=True)
@@ -110,4 +109,4 @@ def test_original_three_architectures_roundtrip(dataset, tmp_path):
     cache=dataset.cache_dir/'impressions.parquet'
     pl.read_parquet(cache).reverse().write_parquet(cache)
     with pytest.raises(ValueError,match='row IDs/order'):
-        export_bundle(dataset,names,'train',submission/'submission.json',tmp_path/'wrong-order')
+        export_bundle(dataset,names,'val',submission/'submission.json',tmp_path/'wrong-order')

@@ -96,6 +96,9 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     tables = load_tables(PathsConfig(data_dir=args.data_dir, work_dir=args.work_dir))
+    # Val counts as labelled here on purpose: label paths are then exercised across val
+    # hours, a stricter look-ahead check.  The real modes label train rows only
+    # (tests/test_units.py: test_no_mode_takes_labels_from_val_or_test).
     mode = ("train", "val")
     for cut in args.cuts:
         check_future_rows_are_invisible(tables, cut, mode)
