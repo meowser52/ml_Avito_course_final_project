@@ -1,0 +1,2 @@
+# Keep checkpoints and their checksum list byte-exact on every platform.
+weights/** -text

@@ -65,6 +65,27 @@
     },
     "location": "not in Git; to be shared through storage allowed by the course; links go to docs/AUTHOR_HANDOFF.md after upload"
   },
+  "weights": {
+    "location": "weights/",
+    "runs": [
+      "x_dcn",
+      "x_dcn_seed1",
+      "x_dcn_seed2",
+      "x_tabm",
+      "x_tabm_seed1",
+      "x_tabm_seed2",
+      "x_xgb",
+      "x_xgb_seed1",
+      "x_xgb_seed2"
+    ],
+    "model_files": 21,
+    "model_bytes": 50411026,
+    "checksums": "weights/SHA256SUMS lists the 21 model files; README.md and SHA256SUMS are not counted",
+    "source": "model.xgb.json, categories.npz, model.pt and result.json from models/<run>/ of the final-val and final-test bundles: byte-identical in both, SHA256 equal to both manifests; batch.npz and original_result.json not copied",
+    "result_json": "results/runs/train/<run>/result.json plus two keys added by ctr.package_original: model_config (read by ctr.models.loading.load_model; for XGBoost it records the default num_rounds 3000, training used 6000 and stopped earlier) and drop (feature-exclusion list, empty for all nine runs, not read by load_model)",
+    "load_model_from_weights_dir": "all nine runs load on CPU; on all rows of both bundles their predictions equal those of the bundle copies exactly (audit 2026-12-08)",
+    "content": "XGBoost: trees and the category codes seen in train (categories.npz). TabM/DCN: network parameters and preprocessing state fitted on train rows: category codes seen at least 10 (TabM) or 20 (DCN) times, quantile bin edges, positions in item_embeddings.parquet of 28934 items seen at least 5 times in train (unused with use_id false). The codes are the label-free numbering of the context block over rows of all splits. Val labels enter only through early stopping: model.pt keeps the val AUC history, result.json the val AUC. No dataset rows, labels or item embeddings"
+  },
   "repeat_model_ablations": "results/delivery/model_ablations.json",
   "corrected_retraining": "cancelled; partial runs excluded from this delivery",
   "rule_compliance": {
