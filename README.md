@@ -38,7 +38,7 @@ Val AUC ансамбля 0.661476; у
 | Абляции состава ансамбля по сохранённым прогнозам девяти моделей | [results/delivery/model_ablations.json](results/delivery/model_ablations.json) |
 | Что изменено, ошибки и ограничения | [docs/CHANGES.md](docs/CHANGES.md) |
 | Веса девяти моделей и их SHA256 | [weights/](weights/README.md) |
-| Презентация, 10 слайдов | [Скачать PPTX](presentation/avito_project.pptx), [описание](presentation/README.md) |
+| Презентация, 10 слайдов | [Скачать PPTX](presentation/avito_project.pptx), [PDF](presentation/avito_project.pdf), [описание](presentation/README.md) |
 | Аудит и отрицательные результаты | [results/audit/README.md](results/audit/README.md) |
 | Текущий статус проверок | [results/delivery/status.json](results/delivery/status.json) |
 
@@ -71,7 +71,7 @@ data/
 GPU не нужен. На macOS XGBoost требует OpenMP из Homebrew: `brew install libomp`.
 
 ```bash
-git clone -b submission/original-weights https://github.com/meowser52/ml_Avito_course_final_project.git
+git clone https://github.com/meowser52/ml_Avito_course_final_project.git
 cd ml_Avito_course_final_project
 uv venv .venv --python 3.11
 uv pip install --python .venv/bin/python -r requirements.txt
@@ -127,5 +127,14 @@ cp predictions/val_predictions.csv /path/to/data/val_predictions.csv
 Полный сценарий обучения с нуля — `scripts/reproduce.sh` (исходный, без шага рефита
 на train+val); описание версии `5a29cb0` — [здесь](docs/ORIGINAL_README.md). Веса в
 `weights/` получены его этапом 7 ([переобучение](docs/CHANGES.md#переобучение-на-признаках-без-будущих-строк--8-декабря)). Для сдачи с готовыми весами
-запускать этот сценарий не требуется. Имена и вклад трёх участников
-в презентации остаются шаблоном по запросу.
+запускать этот сценарий не требуется.
+
+## Команда
+
+Артем Шарипов отвечает за данные, EDA, временное разбиение и проверку доступности признаков.
+
+Смирнов Евгений отвечает за признаки, классические модели, абляции и анализ ошибок.
+
+Алина Мансурова отвечает за нейросети, итоговый ансамбль, калибровку, веса и прогнозы.
+
+Имена и согласованный вклад участников указаны в [презентации](presentation/avito_project.pptx).
