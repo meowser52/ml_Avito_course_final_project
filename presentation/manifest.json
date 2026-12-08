@@ -4,10 +4,12 @@
   "title": "Прогноз клика по рекомендации Авито",
   "source_commit": "5a29cb01156035084985e066046279a17dbab8ce",
   "slide_count": 10,
-  "scope": "Current GitHub solution only. Production architecture is explicitly proposed. Team names and contributions are placeholders at user's request. Audit experiment results not included.",
+  "scope": "Solution at commit 5a29cb0. Production architecture is explicitly proposed. Team names and contributions are placeholders to fill before the defense. Audit experiment results not included.",
   "exported_file": "avito_project.pptx",
   "exported_at": "2026-12-08",
   "source_state_version": 8,
-  "sha256": "f537034db807292e30f79de153a8e5005e5b2f11359451b4c528ccc0df1fb169",
-  "byte_count": 64648
+  "sha256": "fb2f661ab50ee6748d6d942cbc1165847213593d2ebd0943bf8868e380ed7eff",
+  "byte_count": 64650,
+  "edited_after_export": "2026-12-08: slide 7 line, notes of slides 7-8, the sources label in all notes and the team placeholder wording in notes of slides 1 and 10, for the val-label fix (no train+val refit); text only; other parts byte-identical to the export",
+  "source_page_outdated": "the ChatGPT page still has the pre-fix slide 7 and notes; repeat the edits there before exporting from it again"
 }
