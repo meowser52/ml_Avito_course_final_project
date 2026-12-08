@@ -1,3 +1,4 @@
+# These rules affect git add only; downloading and using local files is allowed.
 work/
 __pycache__/
 *.pyc
@@ -6,6 +7,4 @@ __pycache__/
 
 artifacts/
 bundles/
-weights/
 data/
-*.tar.gz
