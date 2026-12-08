@@ -9,11 +9,11 @@
 | Модель | val ROC-AUC |
 |---|---|
 | MVP: XGBoost без эмбеддингов | 0.6586 |
-| MLP: XGBoost + DCN-v2 | 0.6612 |
-| **Итоговая посылка:** XGBoost + TabM + DCN-v2, по 3 сида | **0.6616** |
+| MLP: XGBoost + DCN-v2 | 0.6611 |
+| **Итоговая посылка:** XGBoost + TabM + DCN-v2, по 3 сида | **0.6615** |
 
 Посылка — в [submission/](submission/): `val_predictions.csv` и `sample_submission.csv` в формате задания
-(`evaluate.py` на val даёт 0.6616), предсказания MLP — в `submission/mlp/`. Данные задания в репозиторий
+(`evaluate.py` на val даёт 0.6615), предсказания MLP — в `submission/mlp/`. Данные задания в репозиторий
 не входят.
 
 ## Запуск
