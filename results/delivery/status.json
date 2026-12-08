@@ -5,5 +5,11 @@
   "author_checkpoints_received": false,
   "full_ensemble_inference_verified": false,
   "repeat_model_ablations": "pending author predictions",
-  "corrected_retraining": "cancelled; partial runs excluded from this delivery"
+  "corrected_retraining": "cancelled; partial runs excluded from this delivery",
+  "rule_compliance": {
+    "val_test_labels_in_features_allowed": false,
+    "original_train_val_uses_val_labels": true,
+    "resolved": false,
+    "note": "Known conflict with instructor clarification supplied by user; packaging READY is technical verification only."
+  }
 }
