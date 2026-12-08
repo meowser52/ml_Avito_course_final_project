@@ -11,10 +11,62 @@
     "ctr/train.py",
     "ctr/finalize.py",
     "ctr/submit.py",
+    "ctr/explain.py",
     "submission",
     "requirements.txt",
     "results/summary.json"
   ],
-  "changed_files": [],
-  "meaning": "Original ML recipe and original submissions unchanged; does not certify unseen author checkpoints."
+  "changed_files": [
+    {
+      "status": "M",
+      "path": "ctr/explain.py",
+      "why": "explanations use the same unseen-category rule as XGBoostModel.predict"
+    },
+    {
+      "status": "M",
+      "path": "ctr/features/assemble.py",
+      "why": "mode train_val removed (val labels fed test features)"
+    },
+    {
+      "status": "D",
+      "path": "ctr/finalize.py",
+      "why": "removed: refit on train+val"
+    },
+    {
+      "status": "M",
+      "path": "ctr/models/gbdt.py",
+      "why": "XGBoost predict maps categories unseen in training to the first training category, as the in-memory booster did; a booster loaded from file would send them down the missing branch"
+    },
+    {
+      "status": "M",
+      "path": "ctr/submit.py",
+      "why": "test predictions read from the train-mode runs"
+    },
+    {
+      "status": "M",
+      "path": "ctr/train.py",
+      "why": "docstring and error message only"
+    },
+    {
+      "status": "M",
+      "path": "submission/mlp/sample_submission.csv",
+      "why": "test recomputed from the train-mode models"
+    },
+    {
+      "status": "M",
+      "path": "submission/mlp/submission.json",
+      "why": "test mean recomputed; Platt and val mean change only by float noise (<1e-15)"
+    },
+    {
+      "status": "M",
+      "path": "submission/sample_submission.csv",
+      "why": "test recomputed from the train-mode models"
+    },
+    {
+      "status": "M",
+      "path": "submission/submission.json",
+      "why": "test mean recomputed; Platt and val mean change only by float noise (<1e-15)"
+    }
+  ],
+  "meaning": "Mode train, its features, models and val predictions are unchanged since the base commit (val CSVs are byte-identical). The listed changes remove the train+val refit and make the saved checkpoints reproduce the saved predictions; they do not retrain anything."
 }

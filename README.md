@@ -1,24 +1,35 @@
 # Прогноз клика по рекомендации Авито
 
-Комплект применения **исходных весов автора**, без переобучения. Исходный рецепт
-commit `5a29cb0` сохранён: XGBoost + TabM + DCN-v2, по три сида, прежние признаки,
-KNN, split, параметры и калибровка. Существующие CSV и результаты не изменены.
+Комплект применения **исходных весов автора**, без переобучения. Рецепт commit
+`5a29cb0` сохранён, кроме рефита на train+val: XGBoost + TabM + DCN-v2, по три сида,
+прежние признаки, KNN, split, параметры и калибровка.
 
-**Авторские веса ещё не приложены.** Код упаковки и inference проверен на небольших
-тестовых моделях; проверка настоящего ансамбля выполняется после добавления файлов.
+**Метки val и test в признаки не попадают.** Одни и те же девять моделей, обученных
+на train, дают прогнозы и для val, и для test; статистики по меткам в их признаках
+считаются только по train. Рефит на train+val, который брал метки val в признаки test,
+удалён; test-прогнозы взяты у тех же моделей, переобучение не понадобилось. Прогнозы
+val не изменились. Строки val/test без их `clicked` в признаках используются, и это
+допущение стоит подтвердить у преподавателя: прошлые показы (`exposure`), похожесть на
+уже показанное (`past_sim`) и доля устройств, смотревших объявление (`item_history_share`),
+учитывают строки строго раньше текущей минуты, для test — и строки val; блок `context`
+(коды категорий, частые материалы и сезоны, относительная цена) построен по строкам и
+каталогу всех выборок. Подробности — [CHANGES.md](docs/CHANGES.md).
 
-**Открытый вопрос по правилам:** исходный режим `train_val` использует `clicked`
-из val в признаках для test, что противоречит переданному уточнению задания.
-Это пока не исправлено. Упаковка проверяет воспроизведение исходных CSV,
-а не соответствие этому запрету. Подробности — в [CHANGES.md](docs/CHANGES.md).
+**Веса упакованы и проверены.** Каждая из девяти моделей, загруженная из файла на GPU,
+повторяет свои сохранённые прогнозы: XGBoost и TabM без расхождения, DCN-v2 до 1.5e-7.
+Ансамбль из распакованного архива в свежем процессе на CPU совпадает с CSV из
+`submission/` до 2.2e-7 при допуске 2e-6, то есть в пределах допуска, но не побайтно.
+Архивы весов передаются через разрешённое хранилище, не через GitHub; SHA256 — в
+[инструкции](docs/AUTHOR_HANDOFF.md#передача-преподавателю), ссылки добавим туда после загрузки.
 
 | Материал | Где находится |
 |---|---|
 | EDA | [notebooks/01_eda.ipynb](notebooks/01_eda.ipynb) |
 | Исследование и исторические абляции | [REPORT.md](REPORT.md), [results/summary.json](results/summary.json) |
-| Исходные прогнозы, val AUC ≈ 0.661622 | [submission/](submission/) |
-| Что добавлено, ошибки и ограничения | [docs/CHANGES.md](docs/CHANGES.md) |
-| Что должен приложить автор | [docs/AUTHOR_HANDOFF.md](docs/AUTHOR_HANDOFF.md) |
+| Прогнозы: val AUC ≈ 0.661622, test без меток val | [submission/](submission/) |
+| Абляции состава ансамбля по сохранённым прогнозам девяти моделей | [results/delivery/model_ablations.json](results/delivery/model_ablations.json) |
+| Что изменено, ошибки и ограничения | [docs/CHANGES.md](docs/CHANGES.md) |
+| Сборка архивов весов, ссылки и SHA256 | [docs/AUTHOR_HANDOFF.md](docs/AUTHOR_HANDOFF.md) |
 | Презентация, 10 слайдов | [Скачать PPTX](presentation/avito_project.pptx), [описание](presentation/README.md) |
 | Аудит и отрицательные результаты | [results/audit/README.md](results/audit/README.md) |
 | Текущий статус проверок | [results/delivery/status.json](results/delivery/status.json) |
@@ -49,13 +60,19 @@ data/
 
 ## Автору: собрать комплект без обучения
 
-Из корня репозитория, Python 3.11 и зависимости из `requirements.txt`:
+Из корня репозитория, Python 3.11 и зависимости из `requirements.txt`, на машине с GPU:
 
 ```bash
 uv venv .venv --python 3.11
 uv pip install --python .venv/bin/python -r requirements.txt
-PYTHON_BIN=.venv/bin/python bash scripts/package_author.sh /path/to/data /path/to/original/work artifacts/original
+DEVICE=cuda PYTHON_BIN=.venv/bin/python bash scripts/package_author.sh /path/to/data /path/to/original/work artifacts/original
 ```
+
+XGBoost-модели обучались на GPU, и сверка каждой с её сохранёнными прогнозами
+(допуск 1e-7) проходит только при восстановлении на GPU. На CPU прогнозы XGBoost
+расходятся с GPU до 2e-6 — это численный шум, а не ошибка весов; готовый архив
+применяется и на CPU. Третий аргумент — путь к новому каталогу: если каталог уже
+существует, скрипт остановится и ничего не перезапишет.
 
 Нужен **исходный `work` автора**: checkpoints, JSON-конфиги, сохранённые прогнозы,
 кэш исходных признаков и подготовленные таблицы. Это состояние применения модели,
@@ -63,26 +80,55 @@ PYTHON_BIN=.venv/bin/python bash scripts/package_author.sh /path/to/data /path/t
 утраченного кэша — в инструкции автору. Файлы исправленного локального переобучения
 из другой ветки сюда не подходят.
 
-Команда проверит восстановление весов, повторит CSV в отдельном процессе,
-посчитает абляции состава ансамбля, создаст архивы и SHA256. `READY.txt` появляется
+Команда проверит восстановление весов, сверит CSV из отдельного процесса с
+`submission/`, посчитает абляции состава ансамбля, создаст архивы и SHA256. `READY.txt` появляется
 только после успешного окончания. При несовпадении прогнозов публикация комплекта
 прерывается; подменять проверку отключением допуска нельзя.
 
 ## Преподавателю: получить прогнозы из готового архива
 
-После распаковки предоставленного автором `final-test.tar.gz`:
+Архивы применяются кодом этой ветки, `submission/original-weights`: в более ранних
+версиях нет правила для новых категорий XGBoost, и 134 строки val и 188 test
+разошлись бы. Нужны Python 3.11 и [uv](https://docs.astral.sh/uv/), GPU не нужен.
+На macOS XGBoost требует OpenMP из Homebrew: `brew install libomp`.
 
 ```bash
-python -m ctr.predict --bundle final-test --out predictions.csv
+git clone -b submission/original-weights https://github.com/meowser52/ml_Avito_course_final_project.git
+cd ml_Avito_course_final_project
+uv venv .venv --python 3.11
+uv pip install --python .venv/bin/python -r requirements.txt
+shasum -a 256 /path/to/final-test.tar.gz
+mkdir -p artifacts
+tar -xzf /path/to/final-test.tar.gz -C artifacts
+.venv/bin/python -m ctr.predict --bundle artifacts/final-test --out predictions.csv --reference submission/sample_submission.csv
 ```
 
-Обучение, исходные parquet и сохранённые `.npy` прогнозов для этой команды не нужны.
-Архив содержит веса и замороженные входы именно официального test. Это не сервис
-для новых объявлений. В нём есть производные данные задания: передавайте архив
-преподавателю через разрешённое хранилище, **не публикуйте его в GitHub**.
-Автор добавляет ссылку на архив и его SHA256 в [инструкцию](docs/AUTHOR_HANDOFF.md).
+SHA256 сверяется с таблицей в [инструкции](docs/AUTHOR_HANDOFF.md#передача-преподавателю)
+(на Linux — `sha256sum`). Архив распаковывается в `artifacts/final-test/`; эта папка
+в Git не попадает. Ключ `--reference` необязателен: он сверяет прогнозы с CSV из
+`submission/` и завершает запуск ошибкой при расхождении больше 2e-6.
 
-Исходный полный сценарий обучения сохранён в `scripts/reproduce.sh`; описание
-оригинальной версии — [здесь](docs/ORIGINAL_README.md). Для сдачи с готовыми весами
-запускать этот сценарий не требуется. Имена и вклад трёх участников в презентации
-остаются шаблоном по запросу.
+Прогнозы val — так же, из `final-val.tar.gz`. `evaluate.py` из задания читает
+`val_predictions.csv` из своей папки, поэтому кладём CSV туда; пример из задания
+при этом перезаписывается:
+
+```bash
+mkdir -p artifacts
+tar -xzf /path/to/final-val.tar.gz -C artifacts
+.venv/bin/python -m ctr.predict --bundle artifacts/final-val --out /path/to/dataset/val_predictions.csv
+.venv/bin/python /path/to/dataset/evaluate.py
+```
+
+`evaluate.py` выведет около 0.661622.
+
+Для `ctr.predict` обучение, исходные parquet и сохранённые `.npy` прогнозов не нужны;
+`evaluate.py` берёт метки из `val.parquet` в папке задания. Архив содержит веса и
+замороженные входы именно официальных val или test. Это не сервис для новых объявлений.
+В архивах есть производные данные задания: передавайте их преподавателю через
+разрешённое хранилище, **не публикуйте их в GitHub**. Ссылки на архивы автор добавляет
+в [инструкцию](docs/AUTHOR_HANDOFF.md#передача-преподавателю), SHA256 уже там.
+
+Полный сценарий обучения с нуля — `scripts/reproduce.sh` (исходный, без шага рефита
+на train+val); описание версии `5a29cb0` — [здесь](docs/ORIGINAL_README.md). Для сдачи
+с готовыми весами запускать этот сценарий не требуется. Имена и вклад трёх участников
+в презентации остаются шаблоном по запросу.

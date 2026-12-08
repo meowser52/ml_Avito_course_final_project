@@ -1,12 +1,12 @@
 # Что приложить автору
 
-Для восстановления исходных прогнозов переобучение не требуется. Нужны артефакты **исходного** проекта `5a29cb0`,
-который сформировал CSV в `submission/`. Исходные данные берутся из задания.
+Для восстановления прогнозов переобучение не требуется. Нужны артефакты **исходного** проекта `5a29cb0`:
+девять моделей режима `train`, которые сформировали CSV в `submission/`. Исходные данные берутся из задания.
 
-**Перед сдачей нужно решить вопрос с метками val в признаках test.** Исходный
-режим `train_val` использует эти метки, а новое уточнение задания это запрещает.
-Следующие команды восстанавливают исходный результат; успешная проверка не
-устраняет это противоречие. Подробнее — [CHANGES.md](CHANGES.md).
+Обе части посылки, val и test, получены одними и теми же моделями, обученными на train: статистики
+по меткам в признаках и val, и test считаются только по train, метки val и test в признаки не попадают. Прежний рефит на
+train+val (режим `train_val`) брал метки val в признаки test; он удалён, test-посылка пересчитана.
+Подробнее — [CHANGES.md](CHANGES.md).
 
 Для агента другого участника: [короткий порядок действий](AGENT_HANDOFF.md).
 Скачивание датасета в локальную папку и перенос на сервер разрешены; `.gitignore`
@@ -17,8 +17,7 @@
 
 ## Файлы
 
-Для test используются девять папок `work/runs/train_val/`, для проверки на val
-и повторных абляций — девять папок `work/runs/train/`:
+И для val, и для test, и для повторных абляций используются девять папок `work/runs/train/`:
 
 ```text
 x_xgb          x_xgb_seed1          x_xgb_seed2
@@ -27,24 +26,29 @@ x_dcn          x_dcn_seed1          x_dcn_seed2
 ```
 
 В каждой папке нужен исходный `result.json` и сохранённые прогнозы для проверки:
-`val_pred.npy` в режиме train, `test_pred.npy` в режиме train_val. Для XGBoost
+`val_pred.npy` и `test_pred.npy`. Для XGBoost
 нужны `model.xgb.json` и `categories.npz`; для TabM/DCN — `model.pt`.
 В финальный архив готовые прогнозы `.npy` не включаются: inference вычисляет их
 заново по весам.
 
 Также нужны существующие `work/cache/{impressions,items,history}.parquet` и
-`work/features/{train,train_val}/`: `.parquet` и `.json` блоков `context`, `labels`,
+`work/features/train/`: `.parquet` и `.json` блоков `context`, `labels`,
 `exposure`, `history`, `similarity`, `knn`, `past_sim`. Проще указать путь к своему
 исходному `work`, ничего не перекладывая. Это сохраняет точные входы, на которых
 работали веса, включая порядок категорий и признаки KNN.
 
 ## Одна команда подготовки
 
-Из корня этой ветки, после установки зависимостей:
+Из корня этой ветки, после установки зависимостей, на машине с GPU:
 
 ```bash
-PYTHON_BIN=.venv/bin/python bash scripts/package_author.sh /path/to/data /path/to/original/work artifacts/original
+DEVICE=cuda PYTHON_BIN=.venv/bin/python bash scripts/package_author.sh /path/to/data /path/to/original/work artifacts/original
 ```
+
+`DEVICE=cuda` нужен для сверки XGBoost: модели обучались на GPU, и на CPU их прогнозы
+отличаются на шум до 2e-6 при допуске 1e-7. Применение готового архива (`ctr.predict`)
+идёт на CPU. Третий аргумент — путь к новому каталогу: если каталог уже существует,
+скрипт остановится и ничего не перезапишет.
 
 Скрипт не вызывает обучение. Он:
 
@@ -56,15 +60,17 @@ PYTHON_BIN=.venv/bin/python bash scripts/package_author.sh /path/to/data /path/t
    `SHA256.json` и, только при полном успехе, `READY.txt`.
 
 При различии прогнозов **не менять допуск ради прохождения проверки**. Проверить
-версию XGBoost, исходный feature cache, состав моделей, режим train/train_val и
-файл калибровки. До получения этих файлов полный ансамбль локально не проверен.
+версию XGBoost, устройство (`DEVICE=cuda`), исходный feature cache, состав моделей и
+файл калибровки. 8 декабря шаги этого скрипта выполнены на настоящих весах по отдельности,
+а не одним запуском, см. [CHANGES.md](CHANGES.md#что-проверено).
 
-Для применения только test-весов можно выполнить отдельно:
+Только test-архив можно собрать отдельно:
 
 ```bash
 source scripts/final_members.sh
 python -m ctr.package_original --data-dir /path/to/data --work-dir /path/to/original/work \
-  --mode train_val --runs $MEMBERS --calibration submission/submission.json --out artifacts/final-test
+  --split test --runs $MEMBERS --device cuda --calibration submission/submission.json \
+  --out artifacts/final-test
 python -m ctr.predict --bundle artifacts/final-test --out artifacts/test.csv \
   --reference submission/sample_submission.csv
 ```
@@ -78,8 +84,6 @@ python -m ctr.predict --bundle artifacts/final-test --out artifacts/test.csv \
 python -m ctr.data.prepare --data-dir /path/to/data --work-dir /path/to/rebuilt-work
 python -m ctr.features.assemble --data-dir /path/to/data --work-dir /path/to/rebuilt-work \
   --mode train --blocks context labels exposure history similarity knn past_sim
-python -m ctr.features.assemble --data-dir /path/to/data --work-dir /path/to/rebuilt-work \
-  --mode train_val --blocks context labels exposure history similarity knn past_sim
 ```
 
 Скопировать свои исходные `runs/` в эту новую папку и выполнить упаковку.
@@ -90,14 +94,22 @@ python -m ctr.features.assemble --data-dir /path/to/data --work-dir /path/to/reb
 
 ## Передача преподавателю
 
-Архив содержит замороженные признаки и item embeddings официального набора.
-Его нельзя публиковать в публичном GitHub по правилу задания о данных. Передать
-через разрешённое для задания хранилище; в репозиторий добавить только ссылку,
+Архивы содержат замороженные признаки и item embeddings официального набора.
+Их нельзя публиковать в публичном GitHub по правилу задания о данных. Передать
+через разрешённое для задания хранилище; в репозиторий добавить только ссылки,
 SHA256, итог проверки и таблицу новых абляций. Загружать следует доверенные
-checkpoints автора: формат PyTorch использует pickle.
+checkpoints автора: формат PyTorch использует pickle. Применять архивы нужно кодом
+этой ветки: в более ранних версиях нет правила для новых категорий XGBoost, и 134
+строки val и 188 test разошлись бы. Команды для преподавателя — в
+[README](../README.md#преподавателю-получить-прогнозы-из-готового-архива).
 
-- Ссылка на архив test: **заполняет автор после успешной упаковки**.
-- SHA256: **из созданного SHA256.json**.
-- Полная проверка авторских весов: **ожидается**.
-- Презентация: готовый [PPTX](../presentation/avito_project.pptx) уже в репозитории;
-  заполнить имена и вклад трёх участников.
+| Архив | Размер, байт | SHA256 | Ссылка |
+|---|---|---|---|
+| `final-test.tar.gz` | 513 056 830 | `27c45305002e694c366e73fca4445c06712dc0f32f5ecd8458907a27d4910168` | **добавить после загрузки** |
+| `final-val.tar.gz` | 510 294 970 | `8ba0e0cee597106af97c346a906dd32ee2539de5462985af188e2ab0b8349dc1` | **добавить после загрузки** |
+
+- Полная проверка авторских весов: **пройдена 8 декабря**, цифры — в
+  [CHANGES.md](CHANGES.md#что-проверено) и [status.json](../results/delivery/status.json).
+- Презентация: готовый [PPTX](../presentation/avito_project.pptx) в репозитории, слайд 7
+  и заметки к слайдам 7–8 приведены к исправлению 8 декабря; заполнить имена и вклад
+  трёх участников.

@@ -1,15 +1,77 @@
 {
   "recipe_source_commit": "5a29cb01156035084985e066046279a17dbab8ce",
-  "training_and_feature_code": "unchanged",
-  "synthetic_tests": "7 passed",
-  "author_checkpoints_received": false,
-  "full_ensemble_inference_verified": false,
-  "repeat_model_ablations": "pending author predictions",
+  "training_and_feature_code": "mode train unchanged; mode train_val and ctr/finalize.py removed; XGBoostModel.predict maps categories unseen in training to the first training category, as the in-memory booster did",
+  "synthetic_tests": "8 passed in 8.80s",
+  "author_checkpoints_received": true,
+  "full_ensemble_inference_verified": true,
+  "verification": {
+    "date": "2026-12-08",
+    "export": "ctr.package_original --device cuda on the training GPU server; the steps of scripts/package_author.sh were run one by one, not by one run of the script",
+    "export_runtime": {
+      "numpy": "2.4.6",
+      "pandas": "3.0.2",
+      "polars": "2.2.0",
+      "scikit-learn": "1.8.0",
+      "xgboost": "3.2.0",
+      "torch": "2.9.1+cu128"
+    },
+    "member_tolerance": {
+      "xgboost": 1e-07,
+      "neural": 2e-06
+    },
+    "member_restore_max_abs_error": {
+      "val": {
+        "x_xgb": 0.0,
+        "x_xgb_seed1": 0.0,
+        "x_xgb_seed2": 0.0,
+        "x_tabm": 0.0,
+        "x_tabm_seed1": 0.0,
+        "x_tabm_seed2": 0.0,
+        "x_dcn": 0.0,
+        "x_dcn_seed1": 1.4901161193847656e-07,
+        "x_dcn_seed2": 0.0
+      },
+      "test": {
+        "x_xgb": 0.0,
+        "x_xgb_seed1": 0.0,
+        "x_xgb_seed2": 0.0,
+        "x_tabm": 0.0,
+        "x_tabm_seed1": 0.0,
+        "x_tabm_seed2": 0.0,
+        "x_dcn": 0.0,
+        "x_dcn_seed1": 1.4901161193847656e-07,
+        "x_dcn_seed2": 0.0
+      }
+    },
+    "ensemble_tolerance": 2e-06,
+    "ensemble_vs_reference_max_abs_error": {
+      "val": 1.7322397682928425e-08,
+      "test": 1.6601739011301575e-08
+    },
+    "fresh_process": "ctr.predict on CPU from the unpacked archives on another machine",
+    "fresh_process_vs_reference_max_abs_error": {
+      "val": 2.1629998936401051e-07,
+      "test": 2.01435452873433e-07
+    }
+  },
+  "archives": {
+    "final-test.tar.gz": {
+      "bytes": 513056830,
+      "sha256": "27c45305002e694c366e73fca4445c06712dc0f32f5ecd8458907a27d4910168"
+    },
+    "final-val.tar.gz": {
+      "bytes": 510294970,
+      "sha256": "8ba0e0cee597106af97c346a906dd32ee2539de5462985af188e2ab0b8349dc1"
+    },
+    "location": "not in Git; to be shared through storage allowed by the course; links go to docs/AUTHOR_HANDOFF.md after upload"
+  },
+  "repeat_model_ablations": "results/delivery/model_ablations.json",
   "corrected_retraining": "cancelled; partial runs excluded from this delivery",
   "rule_compliance": {
     "val_test_labels_in_features_allowed": false,
     "original_train_val_uses_val_labels": true,
-    "resolved": false,
-    "note": "Known conflict with instructor clarification supplied by user; packaging READY is technical verification only."
+    "resolved": true,
+    "resolution": "train_val refit removed; val and test are scored by the same nine train-fitted models, label statistics in their features use train labels only",
+    "assumption_to_confirm": "exposure, past-similarity and history item_history_share features use earlier val/test rows, not their labels; context codes, frequent list elements and relative price use rows and the catalogue of all splits"
   }
 }
